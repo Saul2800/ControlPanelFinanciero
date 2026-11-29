@@ -1,0 +1,6 @@
+{
+  "name": "AuraFinance",
+  "description": "Sistema de gestión financiera y patrimonial multi-cuenta con libro mayor de 4 coordenadas y sincronización Cloudflare D1.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

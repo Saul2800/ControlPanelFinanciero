@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">AuraFinance</string>
+    <string name="nav_inicio">Inicio</string>
+    <string name="nav_duenos">Dueños</string>
+    <string name="nav_graficas">Gráficas</string>
+    <string name="nav_ajustes">Ajustes</string>
+</resources>
