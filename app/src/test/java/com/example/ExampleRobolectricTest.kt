@@ -52,6 +52,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -1619,4 +1620,153 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithText("Sin presupuestos para este dueño").assertIsDisplayed()
         composeTestRule.onNodeWithText("Hogar Carlos").assertDoesNotExist()
     }
+
+    @Test
+    fun `cancelarMovimiento reverts GASTO and restores funds to origin owner account and budget`() = runBlocking {
+        repository.ensureInitialized(seedDemoOnEmpty = false)
+        val mes = "2026-11"
+        val duenoId = repository.insertDueno("Carlos", false, "#96D20A").getOrThrow()
+        val cuentaId = repository.insertCuenta("BBVA", "BANCO", "MXN", 5000.0, duenoId, mes).getOrThrow()
+        val catId = repository.insertCategoria("Comida", "GASTO", "restaurant")
+        val generalId = repository.destinos.first().first { it.duenoId == duenoId && it.nombre == "General" }.id
+
+        // Registrar un gasto de $1,200
+        repository.registrarGasto("2026-11-10", mes, cuentaId, duenoId, generalId, catId, 1200.0, "Supermercado").getOrThrow()
+
+        var movs = repository.getAllMovimientos().first()
+        var saldos = repository.calculateSaldos4D(movs)
+        var saldoRestante = saldos.filter { it.cuentaId == cuentaId && it.duenoId == duenoId && it.destinoId == generalId }.sumOf { it.saldo }
+        assertEquals(3800.0, saldoRestante, 0.01)
+
+        val gastoMov = movs.first { it.tipoMovimiento == "GASTO" }
+
+        // Cancelar el gasto (Control Z)
+        val cancelRes = repository.cancelarMovimiento(gastoMov.id)
+        assertTrue(cancelRes.isSuccess)
+
+        // Los $1,200 deben regresar inmediatamente
+        movs = repository.getAllMovimientos().first()
+        saldos = repository.calculateSaldos4D(movs)
+        saldoRestante = saldos.filter { it.cuentaId == cuentaId && it.duenoId == duenoId && it.destinoId == generalId }.sumOf { it.saldo }
+        assertEquals(5000.0, saldoRestante, 0.01)
+        assertFalse(movs.any { it.id == gastoMov.id })
+    }
+
+    @Test
+    fun `cancelarMovimiento reverts divided INGRESO atomically across all target budgets`() = runBlocking {
+        repository.ensureInitialized(seedDemoOnEmpty = false)
+        val mes = "2026-11"
+        val duenoId = repository.insertDueno("Ana", false, "#86D0F7").getOrThrow()
+        val cuentaId = repository.insertCuenta("Nu", "BANCO", "MXN", 1000.0, duenoId, mes).getOrThrow()
+        val catId = repository.insertCategoria("Sueldo", "INGRESO", "payments")
+        val generalId = repository.destinos.first().first { it.duenoId == duenoId && it.nombre == "General" }.id
+        val ahorroId = repository.insertDestino(duenoId, "Ahorro", "savings", cuentaId, 500.0, mes).getOrThrow()
+
+        // Ingreso dividido: $2,000 hacia General y $1,000 hacia Ahorro
+        repository.registrarIngresoDividido(
+            fecha = "2026-11-15",
+            mesContable = mes,
+            cuentaDestinoId = cuentaId,
+            duenoDestinoId = duenoId,
+            categoriaId = catId,
+            descripcion = "Bono dividido",
+            asignaciones = listOf(generalId to 2000.0, ahorroId to 1000.0)
+        ).getOrThrow()
+
+        var movs = repository.getAllMovimientos().first()
+        var saldos = repository.calculateSaldos4D(movs)
+        assertEquals(4000.0, saldos.filter { it.cuentaId == cuentaId }.sumOf { it.saldo }, 0.01)
+
+        val ingresoPart = movs.first { it.tipoMovimiento == "INGRESO" && it.destinoDestinoId == generalId }
+        assertNotNull(ingresoPart.operacionPadreId)
+
+        // Cancelar cualquiera de las partes de la operación atómica
+        val cancelRes = repository.cancelarMovimiento(ingresoPart.id)
+        assertTrue(cancelRes.isSuccess)
+
+        // Todo el bono de $3,000 se revierte
+        movs = repository.getAllMovimientos().first()
+        saldos = repository.calculateSaldos4D(movs)
+        assertEquals(1000.0, saldos.filter { it.cuentaId == cuentaId }.sumOf { it.saldo }, 0.01)
+        assertFalse(movs.any { it.operacionPadreId == ingresoPart.operacionPadreId })
+    }
+
+    @Test
+    fun `cancelarMovimiento restores fixed expense commitment to PENDIENTE`() = runBlocking {
+        repository.ensureInitialized(seedDemoOnEmpty = false)
+        val mes = "2026-11"
+        val duenoId = repository.insertDueno("Carlos", false, "#96D20A").getOrThrow()
+        val cuentaId = repository.insertCuenta("BBVA", "BANCO", "MXN", 3000.0, duenoId, mes).getOrThrow()
+        val catId = repository.insertCategoria("Servicios", "GASTO", "bolt")
+        val generalId = repository.destinos.first().first { it.duenoId == duenoId && it.nombre == "General" }.id
+
+        repository.insertGastoFijo("CFE", 500.0, 10, cuentaId, duenoId, generalId, catId, mes)
+        val comp = repository.getCompromisosPorMes(mes).first().first { it.nombre == "CFE" }
+        assertEquals("PENDIENTE", comp.estado)
+
+        // Pagar compromiso
+        repository.pagarCompromiso(comp.id, mes).getOrThrow()
+        val compPagado = repository.getCompromisosPorMes(mes).first().first { it.id == comp.id }
+        assertEquals("PAGADO", compPagado.estado)
+        val movPagoId = compPagado.movimientoId!!
+
+        var saldos = repository.calculateSaldos4D(repository.getAllMovimientos().first())
+        assertEquals(2500.0, saldos.filter { it.cuentaId == cuentaId }.sumOf { it.saldo }, 0.01)
+
+        // Cancelar el pago
+        val cancelRes = repository.cancelarMovimiento(movPagoId)
+        assertTrue(cancelRes.isSuccess)
+
+        // El dinero regresa y el compromiso vuelve a figurar PENDIENTE
+        saldos = repository.calculateSaldos4D(repository.getAllMovimientos().first())
+        assertEquals(3000.0, saldos.filter { it.cuentaId == cuentaId }.sumOf { it.saldo }, 0.01)
+        val compRestaurado = repository.getCompromisosPorMes(mes).first().first { it.id == comp.id }
+        assertEquals("PENDIENTE", compRestaurado.estado)
+        assertNull(compRestaurado.movimientoId)
+    }
+
+    @Test
+    fun `cancelarMovimiento reverts cross loan and restores prior balances and debt`() = runBlocking {
+        repository.ensureInitialized(seedDemoOnEmpty = false)
+        val mes = "2026-11"
+        val carlosId = repository.insertDueno("Carlos", false, "#96D20A").getOrThrow()
+        val familiarId = repository.insertDueno("Familiar", false, "#86D0F7").getOrThrow()
+        val cCarlos = repository.insertCuenta("BBVA Carlos", "BANCO", "MXN", 1000.0, carlosId, mes).getOrThrow()
+        val cFamiliar = repository.insertCuenta("Santander Familiar", "BANCO", "MXN", 5000.0, familiarId, mes).getOrThrow()
+        val destCarlos = repository.destinos.first().first { it.duenoId == carlosId }.id
+        val destFamiliar = repository.destinos.first().first { it.duenoId == familiarId }.id
+
+        // Familiar presta $1,000 a Carlos
+        repository.registrarPrestamoEntreDuenos(
+            fecha = "2026-11-10",
+            mesContable = mes,
+            duenoAcreedorId = familiarId,
+            cuentaAcreedorId = cFamiliar,
+            destinoAcreedorId = destFamiliar,
+            duenoDeudorId = carlosId,
+            monto = 1000.0,
+            gastoDirecto = false,
+            cuentaDeudorId = cCarlos,
+            destinoDeudorId = destCarlos,
+            descripcion = "Préstamo"
+        ).getOrThrow()
+
+        var movs = repository.getAllMovimientos().first()
+        val prestamoMov = movs.first { it.tipoMovimiento == "PRESTAMO_FAMILIAR" }
+        var duenos = repository.duenos.first()
+        var cuentasMap = repository.cuentas.first().associateBy { it.id }
+        var deudas = repository.calculateDeudasCruzadasDetalle(movs, duenos, cuentasMap)
+        assertEquals(1000.0, deudas.single().montoPendiente, 0.01)
+
+        // Cancelar el préstamo
+        repository.cancelarMovimiento(prestamoMov.id).getOrThrow()
+
+        movs = repository.getAllMovimientos().first()
+        var saldos = repository.calculateSaldos4D(movs)
+        deudas = repository.calculateDeudasCruzadasDetalle(movs, duenos, cuentasMap)
+        assertEquals(1000.0, saldos.filter { it.cuentaId == cCarlos }.sumOf { it.saldo }, 0.01)
+        assertEquals(5000.0, saldos.filter { it.cuentaId == cFamiliar }.sumOf { it.saldo }, 0.01)
+        assertTrue(deudas.isEmpty())
+    }
 }
+

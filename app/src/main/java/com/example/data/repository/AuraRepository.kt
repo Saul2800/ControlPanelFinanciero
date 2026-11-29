@@ -1215,6 +1215,49 @@ class AuraRepository(private val dao: AuraDao) {
         descripcion = "Liquidación y compensación de deuda cruzada"
     )
 
+    suspend fun cancelarMovimiento(movimientoId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+        val target = dao.getMovimientoById(movimientoId)
+            ?: return@withContext Result.failure(Exception("El movimiento no existe o ya fue eliminado"))
+
+        requirePeriodoAbierto(target.mesContable)?.let {
+            return@withContext Result.failure(Exception(it))
+        }
+
+        // Si tiene operación padre (ej. ingreso dividido o gasto con préstamo de respaldo automático),
+        // revertimos todos los movimientos asociados a esa misma operación atómica.
+        val operacionPadre = target.operacionPadreId
+        val movimientosToCancel = if (!operacionPadre.isNullOrBlank()) {
+            val linked = dao.getMovimientosByOperacionPadre(operacionPadre)
+            if (linked.isNotEmpty()) linked else listOf(target)
+        } else {
+            listOf(target)
+        }
+
+        val movIds = movimientosToCancel.map { it.id }
+
+        // Si alguno de los movimientos correspondía al pago de un gasto fijo (compromiso del mes),
+        // restauramos el compromiso a PENDIENTE para que vuelva a figurar pendiente de pago.
+        for (m in movimientosToCancel) {
+            val comp = dao.getCompromisoByMovimientoId(m.id)
+            if (comp != null) {
+                dao.updateCompromisoMes(
+                    comp.copy(estado = "PENDIENTE", movimientoId = null)
+                )
+            }
+            if (m.arqueoId != null) {
+                dao.deleteArqueoById(m.arqueoId)
+            }
+        }
+
+        if (movIds.size == 1) {
+            dao.deleteMovimiento(movIds.first())
+        } else {
+            dao.deleteMovimientosByIds(movIds)
+        }
+
+        Result.success(Unit)
+    }
+
     suspend fun cerrarMesContable(mesContable: String): Result<String> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
         val duenosList = dao.getDuenosActivos().first()

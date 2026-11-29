@@ -25,14 +25,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalanceWallet
-import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.PieChart
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Repeat
+import androidx.compose.material.icons.filled.TrendingUp
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
@@ -58,7 +57,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.model.DuenoResumen
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.PrivacyEyeButton
 import com.example.ui.components.TabularMoneyText
@@ -83,14 +81,7 @@ import com.example.ui.viewmodel.ActiveSheet
 import com.example.ui.viewmodel.AuraUiState
 import com.example.ui.viewmodel.AuraViewModel
 
-private data class OwnerBudgetSummary(
-    val dueno: DuenoResumen,
-    val budgetCount: Int,
-    val gastado: Double,
-    val limite: Double,
-    val disponible: Double,
-    val pct: Float
-)
+private val InnerDarkContainer = Color(0xFF023C50)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -162,7 +153,7 @@ fun DashboardScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Month Selector & Sync status pill
+            // Month Selector & Status pill
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -174,14 +165,14 @@ fun DashboardScreen(
                             .clip(RoundedCornerShape(20.dp))
                             .background(CardCerulean)
                             .clickable { showMonthPicker = true }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
                             .testTag("dashboard_month_selector")
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.CalendarToday, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(formatMesNombre(uiState.mesContable), color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text(" ▾", color = TextSecondary, fontSize = 12.sp)
+                            Text(" ▾", color = SecondarySky, fontSize = 12.sp)
                         }
                     }
 
@@ -208,226 +199,240 @@ fun DashboardScreen(
                     }
                 }
 
-            val statusLabel = when {
-                uiState.isSyncing -> "SINCRONIZANDO"
-                uiState.deudaCruzada != null -> "REVISAR DEUDA"
-                pendingCommitments.isNotEmpty() -> "${pendingCommitments.size} PENDIENTES"
-                else -> "AL DÍA"
-            }
-            val statusColor = when {
-                uiState.deudaCruzada != null -> DebtAlertRed
-                else -> PrimaryLime
+                val hasCrossDebt = uiState.deudasCruzadas.isNotEmpty() || uiState.deudaCruzada != null
+                val statusLabel = when {
+                    uiState.isSyncing -> "SINCRONIZANDO"
+                    hasCrossDebt -> "REVISAR DEUDA"
+                    pendingCommitments.isNotEmpty() -> "${pendingCommitments.size} PENDIENTES"
+                    else -> "AL DÍA"
+                }
+                val statusColor = when {
+                    hasCrossDebt -> DebtAlertRed
+                    else -> PrimaryLime
+                }
+                val statusContainer = when {
+                    hasCrossDebt -> DebtAlertContainer
+                    else -> ContainerHigh
+                }
+
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(statusContainer)
+                        .clickable {
+                            when {
+                                uiState.deudasCruzadas.isNotEmpty() -> {
+                                    val top = uiState.deudasCruzadas.first()
+                                    viewModel.openMoveOrLoanSheet(
+                                        initialTab = 2,
+                                        loanMode = 1,
+                                        debtPair = top.duenoDeudorId to top.duenoAcreedorId
+                                    )
+                                }
+                                pendingCommitments.isNotEmpty() -> {
+                                    viewModel.openSheet(ActiveSheet.PENDIENTES_LISTA)
+                                }
+                                else -> {
+                                    viewModel.openSheet(ActiveSheet.VISIBLE_ACCOUNTS)
+                                }
+                            }
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("dashboard_status_pill")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(statusColor))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(statusLabel, color = statusColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
+                    }
+                }
             }
 
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(ContainerHigh)
-                    .clickable {
-                        when {
-                            uiState.deudasCruzadas.isNotEmpty() -> {
-                                val top = uiState.deudasCruzadas.first()
-                                viewModel.openMoveOrLoanSheet(
-                                    initialTab = 2,
-                                    loanMode = 1,
-                                    debtPair = top.duenoDeudorId to top.duenoAcreedorId
-                                )
-                            }
-                            pendingCommitments.isNotEmpty() -> {
-                                viewModel.openSheet(ActiveSheet.PENDIENTES_LISTA)
-                            }
-                            else -> {
-                                viewModel.openSheet(ActiveSheet.VISIBLE_ACCOUNTS)
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // DUEÑOS HERO CARDS
+            if (heroDuenos.isEmpty()) {
+                EmptyStateCard(
+                    icon = Icons.Default.AccountBalanceWallet,
+                    title = "Libro Mayor en Cero",
+                    subtitle = "Comienza creando un Dueño y tu primera cuenta para administrar ingresos, gastos y presupuestos.",
+                    actionLabel = "Crear Primer Dueño",
+                    onAction = { viewModel.openSheet(ActiveSheet.NUEVO_DUENO) }
+                )
+            } else {
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val cardWidth = when (heroDuenos.size) {
+                        1 -> maxWidth
+                        2 -> (maxWidth - 10.dp) / 2
+                        else -> ((maxWidth - 28.dp) / 2).coerceAtLeast(160.dp)
+                    }
+
+                    LazyRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("dashboard_owners_carousel"),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        itemsIndexed(heroDuenos, key = { _, d -> d.dueno.id }) { idx, dueno ->
+                            val accentColor = if (idx % 2 == 0) PrimaryLime else SecondarySky
+
+                            Box(
+                                modifier = Modifier
+                                    .width(cardWidth)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .background(CardCerulean)
+                                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                                    .clickable { onNavigateToOwners(dueno.dueno.id) }
+                                    .padding(14.dp)
+                                    .testTag("dashboard_owner_card_${dueno.dueno.id}")
+                            ) {
+                                Column {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(accentColor))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                dueno.dueno.nombre,
+                                                color = TextPrimary,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(InnerDarkContainer)
+                                                .clickable { viewModel.openSheet(ActiveSheet.VISIBLE_ACCOUNTS) }
+                                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                                                .testTag("dashboard_visible_accounts_pill_$idx")
+                                        ) {
+                                            Text(
+                                                "${uiState.cuentasActivasSumadasCount}/${uiState.cuentasTotalCount} cuentas",
+                                                color = SecondarySky,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(14.dp))
+
+                                    TabularMoneyText(
+                                        amount = dueno.saldoFisicoTotal,
+                                        fontSize = 26,
+                                        showDecimals = false,
+                                        color = TextPrimary
+                                    )
+                                }
                             }
                         }
                     }
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
-                    .testTag("dashboard_status_pill")
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(statusColor))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(statusLabel, color = statusColor, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // DUEÑOS HERO CARDS
-        if (heroDuenos.isEmpty()) {
-            EmptyStateCard(
-                icon = Icons.Default.AccountBalanceWallet,
-                title = "Libro Mayor en Cero",
-                subtitle = "Comienza creando un Dueño y tu primera cuenta para administrar ingresos, gastos y presupuestos.",
-                actionLabel = "Crear Primer Dueño",
-                onAction = { viewModel.openSheet(ActiveSheet.NUEVO_DUENO) }
-            )
-        } else {
-            if (heroDuenos.size > 2) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Dueños (${heroDuenos.size})",
-                        color = TextSecondary,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "Desliza para ver todos →",
-                        color = TextMuted,
-                        fontSize = 10.sp
-                    )
                 }
             }
 
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val cardWidth = when (heroDuenos.size) {
-                    1 -> maxWidth
-                    2 -> (maxWidth - 10.dp) / 2
-                    else -> ((maxWidth - 28.dp) / 2).coerceAtLeast(156.dp)
-                }
-
-                LazyRow(
+            // DEUDA ENTRE DUEÑOS BANNER
+            if (uiState.deudasCruzadas.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(14.dp))
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("dashboard_owners_carousel"),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(DebtAlertContainer)
+                        .border(1.dp, DebtAlertRed.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                        .padding(14.dp)
+                        .testTag("cross_debt_card")
                 ) {
-                    itemsIndexed(heroDuenos, key = { _, d -> d.dueno.id }) { idx, dueno ->
-                        val accentColor = if (idx % 2 == 0) PrimaryLime else SecondarySky
-
-                        Box(
-                            modifier = Modifier
-                                .width(cardWidth)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(CardCerulean)
-                                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                                .clickable { onNavigateToOwners(dueno.dueno.id) }
-                                .padding(14.dp)
-                                .testTag("dashboard_owner_card_${dueno.dueno.id}")
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(accentColor))
-                                        Spacer(modifier = Modifier.width(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Warning, contentDescription = null, tint = DebtAlertRed, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    "DEUDA ENTRE DUEÑOS",
+                                    color = OnDebtAlert,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.6.sp
+                                )
+                            }
+                        }
+
+                        uiState.deudasCruzadas.forEachIndexed { idx, deuda ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${deuda.duenoDeudorNombre} debe a ${deuda.duenoAcreedorNombre}",
+                                        color = TextPrimary,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text("Monto: ", color = TextSecondary, fontSize = 12.sp)
                                         Text(
-                                            dueno.dueno.nombre,
+                                            "${maskedCurrency(deuda.montoPendiente)} $baseCurrency",
                                             color = TextPrimary,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(ContainerHigh)
-                                            .clickable { viewModel.openSheet(ActiveSheet.VISIBLE_ACCOUNTS) }
-                                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                                            .testTag("dashboard_visible_accounts_pill_$idx")
-                                    ) {
-                                        Text(
-                                            "${uiState.cuentasActivasSumadasCount}/${uiState.cuentasTotalCount} cuentas",
-                                            color = SecondarySky,
-                                            fontSize = 9.sp,
+                                            fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
 
-                                TabularMoneyText(
-                                    amount = dueno.saldoFisicoTotal,
-                                    fontSize = 24,
-                                    showDecimals = false,
-                                    color = TextPrimary
-                                )
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .clip(CircleShape)
-                                        .background(ContainerHigh)
-                                ) {
-                                    val pct = if (dueno.porcentajePatrimonio > 0f) {
-                                        (dueno.porcentajePatrimonio / 100f).coerceIn(0.05f, 1f)
-                                    } else 0f
-                                    if (pct > 0f) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth(pct)
-                                                .height(5.dp)
-                                                .background(accentColor)
+                                Button(
+                                    onClick = {
+                                        viewModel.openMoveOrLoanSheet(
+                                            initialTab = 2,
+                                            loanMode = 1,
+                                            debtPair = deuda.duenoDeudorId to deuda.duenoAcreedorId
                                         )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(10.dp))
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.ArrowDownward, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(12.dp))
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = DebtAlertRed,
+                                        contentColor = Color.White
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = if (idx == 0) Modifier.testTag("liquidar_deuda_btn") else Modifier
+                                ) {
+                                    Text("Administrar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Ingreso", color = TextSecondary, fontSize = 10.sp)
-                                    Spacer(modifier = Modifier.weight(1f))
-                                    TabularMoneyText(
-                                        amount = dueno.ingresoMes,
-                                        fontSize = 11,
-                                        showDecimals = false,
-                                        color = TextPrimary
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.ArrowUpward, contentDescription = null, tint = SecondarySky, modifier = Modifier.size(12.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Egreso", color = TextSecondary, fontSize = 10.sp)
-                                    Spacer(modifier = Modifier.weight(1f))
-                                    TabularMoneyText(
-                                        amount = -dueno.gastoMes,
-                                        includeSign = dueno.gastoMes > 0,
-                                        fontSize = 11,
-                                        showDecimals = false,
-                                        color = TextPrimary
-                                    )
+                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp))
                                 }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // DEUDA ENTRE DUEÑOS BANNER
-        if (uiState.deudasCruzadas.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // INGRESOS DEL MES
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
-                    .background(DebtAlertContainer)
-                    .border(1.dp, DebtAlertRed.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                    .background(CardCerulean)
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
                     .padding(14.dp)
-                    .testTag("cross_debt_card")
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -436,376 +441,275 @@ fun DashboardScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Warning, contentDescription = null, tint = DebtAlertRed, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                "DEUDA ENTRE DUEÑOS",
-                                color = OnDebtAlert,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 0.5.sp
-                            )
-                        }
-                        if (uiState.deudasCruzadas.size > 1) {
-                            Text(
-                                "${uiState.deudasCruzadas.size} activas",
-                                color = OnDebtAlert,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-
-                    uiState.deudasCruzadas.forEachIndexed { idx, deuda ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${deuda.duenoDeudorNombre} debe a ${deuda.duenoAcreedorNombre}",
-                                    color = TextPrimary,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Monto: ", color = TextSecondary, fontSize = 11.sp)
-                                    Text(
-                                        "${maskedCurrency(deuda.montoPendiente)} $baseCurrency",
-                                        color = TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-
+                            Icon(Icons.Default.TrendingUp, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(20.dp))
                             Spacer(modifier = Modifier.width(8.dp))
-
-                            Button(
-                                onClick = {
-                                    viewModel.openMoveOrLoanSheet(
-                                        initialTab = 2,
-                                        loanMode = 1,
-                                        debtPair = deuda.duenoDeudorId to deuda.duenoAcreedorId
-                                    )
-                                },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = DebtAlertRed,
-                                    contentColor = Color.White
-                                ),
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = if (idx == 0) Modifier.testTag("liquidar_deuda_btn") else Modifier
-                            ) {
-                                Text("Administrar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(14.dp))
-                            }
+                            Text("Ingresos del mes", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
-                    }
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // PRESUPUESTOS DEL MES (100% dinámicos)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(CardCerulean)
-                .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
-                .padding(14.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.PieChart, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Presupuestos del Mes", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    }
-                    Text(
-                        formatMesNombre(uiState.mesContable, uppercaseMonthOnly = true),
-                        color = TextMuted,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                }
-
-                val activeBudgets = uiState.presupuestos.filter { it.limite > 0 || it.gastadoMes > 0 || it.saldoDisponible > 0 }
-                val ownerBudgetSummaries = uiState.duenos.mapNotNull { duenoRes ->
-                    val list = activeBudgets.filter { it.destino.duenoId == duenoRes.dueno.id }
-                    if (list.isEmpty()) {
-                        null
-                    } else {
-                        val totalGastado = list.sumOf { it.gastadoMes }
-                        val totalLimite = list.sumOf { if (it.limite > 0) it.limite else (it.saldoDisponible + it.gastadoMes) }
-                        val totalDisponible = list.sumOf { it.saldoDisponible }
-                        val pct = if (totalLimite > 0) (totalGastado / totalLimite).toFloat().coerceIn(0f, 1f) else 0f
-                        OwnerBudgetSummary(
-                            dueno = duenoRes,
-                            budgetCount = list.size,
-                            gastado = totalGastado,
-                            limite = totalLimite,
-                            disponible = totalDisponible,
-                            pct = pct
-                        )
-                    }
-                }
-
-                if (ownerBudgetSummaries.isEmpty()) {
-                    val emptyMessage = when {
-                        uiState.duenos.isEmpty() -> "Primero crea un dueño y una cuenta en la pestaña Dueños para poder asignar presupuestos."
-                        uiState.cuentas.isEmpty() -> "Primero crea cuentas en un dueño para poder asignar un presupuesto. Toca para crear una cuenta."
-                        else -> "Sin presupuestos activos en este periodo. Toca para crear uno."
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ContainerHigh)
-                            .clickable {
-                                when {
-                                    uiState.duenos.isEmpty() -> viewModel.openSheet(ActiveSheet.NUEVO_DUENO)
-                                    uiState.cuentas.isEmpty() -> viewModel.openSheet(ActiveSheet.NUEVA_CUENTA)
-                                    else -> viewModel.openSheet(ActiveSheet.NUEVO_PRESUPUESTO)
-                                }
-                            }
-                            .padding(14.dp)
-                            .testTag("empty_budgets_card"),
-                        contentAlignment = Alignment.Center
-                    ) {
                         Text(
-                            text = emptyMessage,
-                            color = TextSecondary,
-                            fontSize = 12.sp,
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            formatMesNombre(uiState.mesContable, uppercaseMonthOnly = true),
+                            color = SecondarySky,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
                         )
                     }
-                } else {
-                    ownerBudgetSummaries.forEachIndexed { idx, summary ->
-                        val accentColor = if (idx % 2 == 0) PrimaryLime else SecondarySky
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(ContainerHigh)
-                                .clickable { onNavigateToOwnerBudgets(summary.dueno.dueno.id) }
-                                .padding(12.dp)
-                                .testTag("dashboard_owner_budget_${summary.dueno.dueno.id}")
-                        ) {
-                            Column {
+                    if (heroDuenos.isEmpty()) {
+                        Text("Sin dueños registrados", color = TextSecondary, fontSize = 12.sp)
+                    } else {
+                        heroDuenos.forEachIndexed { idx, dueno ->
+                            val accentColor = if (idx % 2 == 0) PrimaryLime else SecondarySky
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(InnerDarkContainer)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
+                            ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(accentColor))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            summary.dueno.dueno.nombre,
-                                            color = TextPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .background(CardCerulean)
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                                        ) {
-                                            Text(
-                                                "${summary.budgetCount} ${if (summary.budgetCount == 1) "presupuesto" else "presupuestos"}",
-                                                color = TextSecondary,
-                                                fontSize = 9.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(accentColor))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(dueno.dueno.nombre, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                     }
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("${(summary.pct * 100).toInt()}% gastado", color = accentColor, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        maskedCurrency(dueno.ingresoMes, showDecimals = false, includeSign = true),
+                                        color = PrimaryLime,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(5.dp)
-                                        .clip(CircleShape)
-                                        .background(CardCerulean)
-                                ) {
-                                    if (summary.pct > 0f) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth(summary.pct)
-                                                .height(5.dp)
-                                                .background(accentColor)
-                                        )
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(6.dp))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text("Gastado: ${maskedCurrency(summary.gastado, showDecimals = false)}", color = TextSecondary, fontSize = 11.sp)
-                                    Text("Límite: ${maskedCurrency(summary.limite, showDecimals = false)}", color = TextSecondary, fontSize = 11.sp)
-                                }
-                                Text("${maskedCurrency(summary.disponible, showDecimals = false)} disp.", color = accentColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-        // GASTOS PENDIENTES
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Gastos Pendientes", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Spacer(modifier = Modifier.width(6.dp))
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(CardCerulean)
-                        .clickable { viewModel.openSheet(ActiveSheet.PENDIENTES_LISTA) }
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text("${pendingCommitments.size} próximos", color = TextSecondary, fontSize = 10.sp)
-                }
-            }
+            // GASTOS DEL MES
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(10.dp))
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
                     .background(CardCerulean)
-                    .clickable { viewModel.openSheet(ActiveSheet.GASTOS_FIJOS_LISTA) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                    .testTag("open_fixed_expenses_btn")
+                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(16.dp))
+                    .padding(14.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Repeat, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(12.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Plantillas", color = PrimaryLime, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-                }
-            }
-        }
-
-        Spacer(modifier = Modifier.height(8.dp))
-
-        if (pendingCommitments.isEmpty()) {
-            EmptyStateCard(
-                icon = Icons.Default.Repeat,
-                title = "Sin gastos pendientes este mes",
-                subtitle = "Administra tus plantillas recurrentes para generar compromisos automáticamente.",
-                actionLabel = "Ver Gastos Fijos",
-                onAction = { viewModel.openSheet(ActiveSheet.GASTOS_FIJOS_LISTA) }
-            )
-        } else {
-            pendingCommitments.forEach { comp ->
-                val icon = when {
-                    comp.nombre.contains("CFE", ignoreCase = true) -> Icons.Default.Bolt
-                    comp.nombre.contains("Internet", ignoreCase = true) -> Icons.Default.Wifi
-                    else -> Icons.Default.CreditCard
-                }
-                val dueno = uiState.duenos.find { it.dueno.id == comp.duenoId }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(CardCerulean)
-                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
-                        .padding(12.dp)
-                ) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.PieChart, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Gastos del mes", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Text(
+                            formatMesNombre(uiState.mesContable, uppercaseMonthOnly = true),
+                            color = SecondarySky,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp
+                        )
+                    }
+
+                    if (heroDuenos.isEmpty()) {
+                        Text("Sin dueños registrados", color = TextSecondary, fontSize = 12.sp)
+                    } else {
+                        heroDuenos.forEachIndexed { idx, dueno ->
+                            val accentColor = if (idx % 2 == 0) PrimaryLime else SecondarySky
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
-                                    .clip(CircleShape)
-                                    .background(ContainerHigh),
-                                contentAlignment = Alignment.Center
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(InnerDarkContainer)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp)
                             ) {
-                                Icon(icon, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(comp.nombre, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(ContainerHigh)
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                                    ) {
-                                        Text(
-                                            formatDiaMesCorto(comp.mesContable, comp.diaVencimiento),
-                                            color = TextSecondary,
-                                            fontSize = 9.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(accentColor))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(dueno.dueno.nombre, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                     }
-                                }
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("${maskedCurrency(comp.montoEsperado)} $baseCurrency", color = PrimaryLime, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    if (dueno != null) {
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("• ${dueno.dueno.nombre}", color = TextMuted, fontSize = 11.sp)
-                                    }
+                                    Text(
+                                        maskedCurrency(-dueno.gastoMes, showDecimals = false, includeSign = true),
+                                        color = DebtAlertRed,
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
                             }
                         }
+                    }
+                }
+            }
 
-                        Button(
-                            onClick = { viewModel.pagarCompromiso(comp.id) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = PrimaryLime,
-                                contentColor = OnPrimaryDark
-                            ),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .height(36.dp)
-                                .testTag("pay_commitment_${comp.id}")
-                        ) {
-                            Text("Pagar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // GASTOS PENDIENTES
+            Text("Gastos Pendientes", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (pendingCommitments.isEmpty()) {
+                EmptyStateCard(
+                    icon = Icons.Default.CreditCard,
+                    title = "Sin gastos pendientes este mes",
+                    subtitle = "Administra tus plantillas recurrentes para generar compromisos automáticamente.",
+                    actionLabel = "Ver Gastos Fijos",
+                    onAction = { viewModel.openSheet(ActiveSheet.GASTOS_FIJOS_LISTA) }
+                )
+            } else {
+                // Group commitments by owner
+                val groupedPending = heroDuenos.mapNotNull { d ->
+                    val comps = pendingCommitments.filter { it.duenoId == d.dueno.id }
+                    if (comps.isNotEmpty()) d to comps else null
+                }
+                val otherPending = pendingCommitments.filter { c -> heroDuenos.none { it.dueno.id == c.duenoId } }
+
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    groupedPending.forEachIndexed { ownerIdx, (dueno, comps) ->
+                        val accentColor = if (ownerIdx % 2 == 0) PrimaryLime else SecondarySky
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(accentColor))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(dueno.dueno.nombre, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            }
+
+                            comps.forEach { comp ->
+                                CommitmentItemCard(
+                                    comp = comp,
+                                    duenoNombre = dueno.dueno.nombre,
+                                    baseCurrency = baseCurrency,
+                                    onPagar = { viewModel.pagarCompromiso(comp.id) }
+                                )
+                            }
+                        }
+                    }
+
+                    if (otherPending.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Otros", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                            otherPending.forEach { comp ->
+                                val duenoNombre = uiState.duenos.find { it.dueno.id == comp.duenoId }?.dueno?.nombre ?: ""
+                                CommitmentItemCard(
+                                    comp = comp,
+                                    duenoNombre = duenoNombre,
+                                    baseCurrency = baseCurrency,
+                                    onPagar = { viewModel.pagarCompromiso(comp.id) }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CommitmentItemCard(
+    comp: com.example.data.model.CompromisoMesEntity,
+    duenoNombre: String,
+    baseCurrency: String,
+    onPagar: () -> Unit
+) {
+    val icon = when {
+        comp.nombre.contains("CFE", ignoreCase = true) || comp.nombre.contains("Luz", ignoreCase = true) || comp.nombre.contains("Electricidad", ignoreCase = true) -> Icons.Default.Bolt
+        comp.nombre.contains("Internet", ignoreCase = true) || comp.nombre.contains("Fibra", ignoreCase = true) || comp.nombre.contains("Wifi", ignoreCase = true) -> Icons.Default.Wifi
+        comp.nombre.contains("Tarjeta", ignoreCase = true) || comp.nombre.contains("Banorte", ignoreCase = true) || comp.nombre.contains("Credito", ignoreCase = true) || comp.nombre.contains("BBVA", ignoreCase = true) -> Icons.Default.CreditCard
+        comp.nombre.contains("Renta", ignoreCase = true) || comp.nombre.contains("Casa", ignoreCase = true) -> Icons.Default.Home
+        else -> Icons.Default.CreditCard
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(CardCerulean)
+            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(InnerDarkContainer),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(icon, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(20.dp))
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(comp.nombre, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(InnerDarkContainer)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                formatDiaMesCorto(comp.mesContable, comp.diaVencimiento),
+                                color = TextSecondary,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "${maskedCurrency(comp.montoEsperado)} $baseCurrency",
+                            color = PrimaryLime,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (duenoNombre.isNotBlank()) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("• $duenoNombre", color = TextSecondary, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Button(
+                onClick = onPagar,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = PrimaryLime,
+                    contentColor = OnPrimaryDark
+                ),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .height(36.dp)
+                    .testTag("pay_commitment_${comp.id}")
+            ) {
+                Text("Pagar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
         }
     }
 }

@@ -152,8 +152,23 @@ interface AuraDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMovimientos(movimientos: List<MovimientoEntity>): List<Long>
 
+    @Query("SELECT * FROM movimientos WHERE id = :id LIMIT 1")
+    suspend fun getMovimientoById(id: Long): MovimientoEntity?
+
+    @Query("SELECT * FROM movimientos WHERE operacionPadreId = :operacionPadreId")
+    suspend fun getMovimientosByOperacionPadre(operacionPadreId: String): List<MovimientoEntity>
+
     @Query("DELETE FROM movimientos WHERE id = :id")
     suspend fun deleteMovimiento(id: Long)
+
+    @Query("DELETE FROM movimientos WHERE id IN (:ids)")
+    suspend fun deleteMovimientosByIds(ids: List<Long>)
+
+    @Query("SELECT * FROM compromisos_mes WHERE movimientoId = :movimientoId LIMIT 1")
+    suspend fun getCompromisoByMovimientoId(movimientoId: Long): CompromisoMesEntity?
+
+    @Query("DELETE FROM arqueos WHERE id = :id")
+    suspend fun deleteArqueoById(id: Long)
 
     // --- GASTOS FIJOS (PLANTILLAS) ---
     @Query("SELECT * FROM gastos_fijos WHERE usuarioId = :usuarioId ORDER BY diaVencimiento ASC")

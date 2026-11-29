@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -1042,13 +1043,17 @@ fun BudgetDetailSheet(
     gastosFijos: List<GastoFijoEntity> = emptyList(),
     compromisos: List<CompromisoMesEntity> = emptyList(),
     baseCurrency: String = "MXN",
+    duenos: List<DuenoResumen> = emptyList(),
+    categorias: List<CategoriaEntity> = emptyList(),
     onDismiss: () -> Unit,
     onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
-    onDeleteWithOption: (DeleteResolutionMode, Long?) -> Unit = { _, _ -> onDelete() }
+    onDeleteWithOption: (DeleteResolutionMode, Long?) -> Unit = { _, _ -> onDelete() },
+    onCancelMovement: (Long) -> Unit = {}
 ) {
     var filterTab by remember { mutableStateOf("TODOS") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var selectedMovementForDetail by remember { mutableStateOf<MovimientoEntity?>(null) }
     val scrollState = rememberScrollState()
 
     val baseLimite = if (presupuesto.limite > 0) presupuesto.limite else (presupuesto.saldoDisponible + presupuesto.gastadoMes)
@@ -1341,7 +1346,9 @@ fun BudgetDetailSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(CardCerulean)
+                            .clickable { if (!isAudit) selectedMovementForDetail = m }
                             .padding(12.dp)
+                            .testTag("budget_movement_item_${m.id}")
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1357,17 +1364,44 @@ fun BudgetDetailSheet(
                                     Text("Auditoría", color = SecondarySky, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                                 }
                             } else {
-                                TabularMoneyText(
-                                    amount = if (isEntrada) amountVal else -amountVal,
-                                    includeSign = true,
-                                    fontSize = 14,
-                                    color = if (isEntrada) PrimaryLime else DebtAlertRed
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    TabularMoneyText(
+                                        amount = if (isEntrada) amountVal else -amountVal,
+                                        includeSign = true,
+                                        fontSize = 14,
+                                        color = if (isEntrada) PrimaryLime else DebtAlertRed
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    IconButton(
+                                        onClick = { selectedMovementForDetail = m },
+                                        modifier = Modifier.size(24.dp).testTag("cancel_budget_movement_icon_${m.id}")
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Undo,
+                                            contentDescription = "Cancelar movimiento",
+                                            tint = TextSecondary,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    selectedMovementForDetail?.let { mov ->
+        MovementDetailDialog(
+            movimiento = mov,
+            duenos = duenos,
+            cuentas = cuentas,
+            presupuestos = allPresupuestos,
+            categorias = categorias,
+            baseCurrency = baseCurrency,
+            onDismiss = { selectedMovementForDetail = null },
+            onCancelMovement = onCancelMovement
+        )
     }
 }

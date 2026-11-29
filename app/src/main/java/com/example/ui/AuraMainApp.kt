@@ -441,6 +441,8 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                                 gastosFijos = uiState.gastosFijos,
                                 compromisos = uiState.compromisos,
                                 baseCurrency = uiState.syncConfig?.divisaBase ?: "MXN",
+                                duenos = uiState.duenos,
+                                categorias = uiState.categorias,
                                 onDismiss = { viewModel.closeSheet() },
                                 onEdit = {
                                     viewModel.openSheet(
@@ -450,7 +452,8 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                                 },
                                 onDeleteWithOption = { mode, targetId ->
                                     viewModel.deleteDestinoWithOption(pres.destino.id, mode, targetId)
-                                }
+                                },
+                                onCancelMovement = { id -> viewModel.cancelarMovimiento(id) }
                             )
                         } else {
                             LaunchedEffect(Unit) { viewModel.closeSheet() }

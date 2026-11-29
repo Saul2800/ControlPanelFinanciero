@@ -604,6 +604,20 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun cancelarMovimiento(movimientoId: Long, onComplete: ((Boolean) -> Unit)? = null) {
+        viewModelScope.launch {
+            val res = repository.cancelarMovimiento(movimientoId)
+            res.onSuccess {
+                showToast("Movimiento cancelado y fondos revertidos")
+                triggerAutoSyncIfEnabled()
+                onComplete?.invoke(true)
+            }.onFailure { err ->
+                showToast(err.message ?: "No se pudo cancelar el movimiento")
+                onComplete?.invoke(false)
+            }
+        }
+    }
+
     fun cerrarMesContable() {
         viewModelScope.launch {
             val res = repository.cerrarMesContable(_uiState.value.mesContable)
