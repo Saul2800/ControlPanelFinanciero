@@ -435,7 +435,7 @@ fun GastosFijosSheet(
 
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 CoordinateChip(Modifier.weight(1f), "DUEÑO", duenoNombre)
-                                CoordinateChip(Modifier.weight(1f), "PRESUPUESTO", presNombre)
+                                CoordinateChip(Modifier.weight(1f), "APARTADO", presNombre)
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 CoordinateChip(Modifier.weight(1f), "CUENTA SUGERIDA", cuentaNombre)
@@ -496,6 +496,7 @@ fun NewFixedExpenseSheet(
         categoriaId: Long,
         frecuenciaMeses: Int
     ) -> Unit,
+    onCreateCategory: ((nombre: String, tipo: String, icono: String, onCreated: (Long) -> Unit) -> Unit)? = null,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
     val regularDuenos = duenos.filter { !it.dueno.esFondoAhorro }
@@ -522,12 +523,12 @@ fun NewFixedExpenseSheet(
     var showDestinoMenu by remember { mutableStateOf(false) }
     var showCuentaMenu by remember { mutableStateOf(false) }
     var showCatMenu by remember { mutableStateOf(false) }
+    var showInlineNewCategory by remember { mutableStateOf(false) }
 
     val monto = amountValue.text.toDoubleOrNull() ?: 0.0
     val canCreate = enabledCuentas.isNotEmpty() && duenos.isNotEmpty() && presupuestos.isNotEmpty() && categorias.isNotEmpty()
     val scrollState = rememberScrollState()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberDismissKeyboard()
 
     val selectedCuentaObj = enabledOwnerCuentas.find { it.cuenta.id == selectedCuentaId } ?: enabledOwnerCuentas.firstOrNull()
     val currency = selectedCuentaObj?.cuenta?.moneda ?: "MXN"
@@ -565,7 +566,10 @@ fun NewFixedExpenseSheet(
                 Text("Nueva Plantilla Fija", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text("Se clonará como compromiso pendiente al abrir cada mes.", color = TextSecondary, fontSize = 11.sp)
             }
-            IconButton(onClick = onDismiss) {
+            IconButton(onClick = {
+                dismissKeyboard()
+                onDismiss()
+            }) {
                 Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = TextSecondary)
             }
         }
@@ -580,7 +584,7 @@ fun NewFixedExpenseSheet(
                 subtitle = if (allDisabled) {
                     "Todas tus cuentas están desactivadas. Activa al menos una en Dueños para crear un gasto fijo."
                 } else {
-                    "Para crear un gasto fijo necesitas tener al menos 1 Dueño, 1 Cuenta activa, 1 Presupuesto y 1 Categoría."
+                    "Para crear un gasto fijo necesitas tener al menos 1 Dueño, 1 Cuenta activa, 1 Apartado y 1 Categoría."
                 },
                 actionLabel = "Entendido",
                 onAction = onDismiss
@@ -662,10 +666,7 @@ fun NewFixedExpenseSheet(
                     .testTag("fixed_expense_concept_input"),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = {
-                    focusManager.clearFocus()
-                    keyboardController?.hide()
-                }),
+                keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = CardCerulean,
@@ -703,7 +704,10 @@ fun NewFixedExpenseSheet(
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(ContainerHigh)
-                                .clickable { if (diaVencimiento > 1) diaVencimiento-- },
+                                .clickable {
+                                    dismissKeyboard()
+                                    if (diaVencimiento > 1) diaVencimiento--
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text("−", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -714,7 +718,10 @@ fun NewFixedExpenseSheet(
                                 .size(34.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(ContainerHigh)
-                                .clickable { if (diaVencimiento < 31) diaVencimiento++ },
+                                .clickable {
+                                    dismissKeyboard()
+                                    if (diaVencimiento < 31) diaVencimiento++
+                                },
                             contentAlignment = Alignment.Center
                         ) {
                             Text("+", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -751,6 +758,7 @@ fun NewFixedExpenseSheet(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(if (isSel) PrimaryLime else ContainerHigh)
                                     .clickable {
+                                        dismissKeyboard()
                                         customFreqMode = false
                                         frecuenciaMeses = months
                                     }
@@ -766,6 +774,7 @@ fun NewFixedExpenseSheet(
                                     .clip(RoundedCornerShape(16.dp))
                                     .background(if (customFreqMode) PrimaryLime else ContainerHigh)
                                     .clickable {
+                                        dismissKeyboard()
                                         customFreqMode = true
                                         if (frecuenciaMeses <= 1) frecuenciaMeses = 2
                                     }
@@ -794,7 +803,10 @@ fun NewFixedExpenseSheet(
                                         .size(30.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(CardCerulean)
-                                        .clickable { if (frecuenciaMeses > 1) frecuenciaMeses-- },
+                                        .clickable {
+                                            dismissKeyboard()
+                                            if (frecuenciaMeses > 1) frecuenciaMeses--
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text("−", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -805,7 +817,10 @@ fun NewFixedExpenseSheet(
                                         .size(30.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(CardCerulean)
-                                        .clickable { if (frecuenciaMeses < 24) frecuenciaMeses++ },
+                                        .clickable {
+                                            dismissKeyboard()
+                                            if (frecuenciaMeses < 24) frecuenciaMeses++
+                                        },
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text("+", color = TextPrimary, fontSize = 16.sp, fontWeight = FontWeight.Bold)
@@ -862,7 +877,10 @@ fun NewFixedExpenseSheet(
                                     .widthIn(min = 84.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (isSel) PrimaryLime else ContainerHigh)
-                                    .clickable { selectedDuenoId = d.dueno.id }
+                                    .clickable {
+                                        dismissKeyboard()
+                                        selectedDuenoId = d.dueno.id
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 10.dp)
                                     .testTag("fixed_owner_chip_${d.dueno.id}"),
                                 contentAlignment = Alignment.Center
@@ -881,19 +899,22 @@ fun NewFixedExpenseSheet(
 
                     // 2. Presupuesto Asignado (solo del dueño seleccionado)
                     val pObj = duenoPresupuestos.find { it.destino.id == selectedDestinoId } ?: duenoPresupuestos.firstOrNull()
-                    Text("2. Presupuesto Asignado", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("2. Apartado Asignado", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(ContainerHigh)
-                            .clickable(enabled = duenoPresupuestos.isNotEmpty()) { showDestinoMenu = true }
+                            .clickable(enabled = duenoPresupuestos.isNotEmpty()) {
+                                dismissKeyboard()
+                                showDestinoMenu = true
+                            }
                             .padding(12.dp)
                             .testTag("fixed_budget_selector")
                     ) {
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                             Text(
-                                text = pObj?.destino?.nombre ?: "Sin presupuestos para este dueño",
+                                text = pObj?.destino?.nombre ?: "Sin apartados para este dueño",
                                 color = if (pObj != null) TextPrimary else DebtAlertRed,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
@@ -908,6 +929,7 @@ fun NewFixedExpenseSheet(
                                 DropdownMenuItem(
                                     text = { Text("${p.destino.nombre} (Disp: ${FormatCurrency(p.saldoDisponible)})", color = TextPrimary) },
                                     onClick = {
+                                        dismissKeyboard()
                                         selectedDestinoId = p.destino.id
                                         showDestinoMenu = false
                                     }
@@ -924,7 +946,10 @@ fun NewFixedExpenseSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(ContainerHigh)
-                            .clickable(enabled = ownerCuentas.isNotEmpty()) { showCuentaMenu = true }
+                            .clickable(enabled = ownerCuentas.isNotEmpty()) {
+                                dismissKeyboard()
+                                showCuentaMenu = true
+                            }
                             .padding(12.dp)
                             .testTag("fixed_account_selector")
                     ) {
@@ -956,6 +981,7 @@ fun NewFixedExpenseSheet(
                                     },
                                     enabled = isEnabled,
                                     onClick = {
+                                        dismissKeyboard()
                                         selectedCuentaId = c.cuenta.id
                                         showCuentaMenu = false
                                     }
@@ -966,24 +992,75 @@ fun NewFixedExpenseSheet(
 
                     // 4. Categoría Analítica
                     val catObj = gastoCats.find { it.id == selectedCatId } ?: gastoCats.firstOrNull()
-                    Text("4. Categoría Analítica", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("4. Categoría Analítica", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        if (onCreateCategory != null) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(ContainerHigh)
+                                    .clickable {
+                                        dismissKeyboard()
+                                        showInlineNewCategory = true
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                                    .testTag("fixed_new_category_btn")
+                            ) {
+                                Text("+ Nueva", color = PrimaryLime, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
                             .background(ContainerHigh)
-                            .clickable { showCatMenu = true }
+                            .clickable {
+                                dismissKeyboard()
+                                showCatMenu = true
+                            }
                             .padding(12.dp)
+                            .testTag("fixed_category_selector")
                     ) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text(catObj?.nombre ?: "Seleccionar", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                if (catObj != null) {
+                                    Icon(
+                                        imageVector = getAuraIcon(catObj.icono),
+                                        contentDescription = null,
+                                        tint = PrimaryLime,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Text(catObj?.nombre ?: "Seleccionar", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            }
                             Text("▾", color = TextSecondary)
                         }
                         DropdownMenu(expanded = showCatMenu, onDismissRequest = { showCatMenu = false }, modifier = Modifier.background(ContainerHigh)) {
                             gastoCats.forEach { cat ->
                                 DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = getAuraIcon(cat.icono),
+                                            contentDescription = null,
+                                            tint = if (cat.id == selectedCatId) PrimaryLime else SecondarySky,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
                                     text = { Text(cat.nombre, color = TextPrimary) },
                                     onClick = {
+                                        dismissKeyboard()
                                         selectedCatId = cat.id
                                         showCatMenu = false
                                     }
@@ -995,7 +1072,7 @@ fun NewFixedExpenseSheet(
                     if (pObj == null || cObj == null) {
                         val ownerName = selectableDuenos.find { it.dueno.id == selectedDuenoId }?.dueno?.nombre ?: "Este dueño"
                         Text(
-                            text = "$ownerName necesita al menos 1 cuenta activa y 1 presupuesto asignado para programar gastos fijos.",
+                            text = "$ownerName necesita al menos 1 cuenta activa y 1 apartado asignado para programar gastos fijos.",
                             color = DebtAlertRed,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold
@@ -1015,7 +1092,7 @@ fun NewFixedExpenseSheet(
 
         Button(
             onClick = {
-                keyboardController?.hide()
+                dismissKeyboard()
                 if (nombre.isNotBlank() && monto > 0 && effectiveCuentaId > 0L && effectiveDestinoId > 0L && selectedDuenoId > 0L && selectedCatId > 0L) {
                     onSubmit(nombre.trim(), monto, diaVencimiento, effectiveCuentaId, selectedDuenoId, effectiveDestinoId, selectedCatId, frecuenciaMeses)
                 }
@@ -1031,6 +1108,18 @@ fun NewFixedExpenseSheet(
             Text("Crear Plantilla de Gasto Fijo", fontWeight = FontWeight.Bold, fontSize = 15.sp)
         }
     }
+
+    InlineNewCategoryOverlay(
+        visible = showInlineNewCategory && onCreateCategory != null,
+        initialTipo = "GASTO",
+        onDismiss = { showInlineNewCategory = false },
+        onCreateCategory = { catNombre, tipo, icono ->
+            onCreateCategory?.invoke(catNombre, tipo, icono) { newId ->
+                selectedCatId = newId
+                showInlineNewCategory = false
+            }
+        }
+    )
 }
 
 @Composable
@@ -1102,7 +1191,7 @@ fun BudgetDetailSheet(
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = TextSecondary)
                 }
-                Text("Detalle Presupuesto", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Detalle Apartado", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(CardCerulean).padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -1112,13 +1201,13 @@ fun BudgetDetailSheet(
                     onClick = onEdit,
                     modifier = Modifier.testTag("edit_budget_btn")
                 ) {
-                    Icon(Icons.Default.Edit, contentDescription = "Editar presupuesto", tint = SecondarySky, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Default.Edit, contentDescription = "Editar apartado", tint = SecondarySky, modifier = Modifier.size(19.dp))
                 }
                 IconButton(
                     onClick = { showDeleteConfirm = true },
                     modifier = Modifier.testTag("delete_budget_btn")
                 ) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = "Eliminar presupuesto", tint = DebtAlertRed, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Default.DeleteOutline, contentDescription = "Eliminar apartado", tint = DebtAlertRed, modifier = Modifier.size(19.dp))
                 }
             }
         }
@@ -1177,7 +1266,7 @@ fun BudgetDetailSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("DISPONIBLE EN PRESUPUESTO", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    Text("DISPONIBLE EN APARTADO", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     Box(modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(ContainerHigh).padding(horizontal = 8.dp, vertical = 2.dp)) {
                         Text("${"%.1f".format(restantePct)}% Restante", color = PrimaryLime, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
@@ -1245,7 +1334,7 @@ fun BudgetDetailSheet(
                         Text("${presupuesto.respaldosFisicos.size} Cuentas", color = SecondarySky, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                Text("Ubicación bancaria real del disponible asignado a este presupuesto:", color = TextMuted, fontSize = 11.sp)
+                Text("Ubicación bancaria real del disponible asignado a este apartado:", color = TextMuted, fontSize = 11.sp)
 
                 if (presupuesto.respaldosFisicos.isEmpty()) {
                     Text("Sin saldo físico asignado actualmente.", color = TextSecondary, fontSize = 12.sp)
@@ -1332,7 +1421,7 @@ fun BudgetDetailSheet(
             EmptyStateCard(
                 icon = Icons.Default.FolderOpen,
                 title = "Sin movimientos en este filtro",
-                subtitle = "Los ingresos, gastos o reasignaciones del presupuesto aparecerán aquí."
+                subtitle = "Los ingresos, gastos o reasignaciones del apartado aparecerán aquí."
             )
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

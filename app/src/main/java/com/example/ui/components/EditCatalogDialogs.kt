@@ -373,9 +373,9 @@ fun EditBudgetDialog(
     onDismiss: () -> Unit,
     onSubmit: (nombre: String, icono: String) -> Unit
 ) {
+    val dismissKeyboard = rememberDismissKeyboard()
     var nombre by remember(presupuesto.destino.id) { mutableStateOf(presupuesto.destino.nombre) }
     var selectedIcon by remember(presupuesto.destino.id) { mutableStateOf(presupuesto.destino.icono) }
-    val icons = listOf("shopping_cart", "home", "directions_car", "local_hospital", "savings", "sports_esports", "folder_open")
 
     Column(
         modifier = Modifier
@@ -393,14 +393,17 @@ fun EditBudgetDialog(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Editar Presupuesto", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("Editar Apartado", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text(
                     "Dueño: ${presupuesto.duenoNombre} • Disponible: ${FormatCurrency(presupuesto.saldoDisponible)}",
                     color = TextSecondary,
                     fontSize = 11.sp
                 )
             }
-            IconButton(onClick = onDismiss) {
+            IconButton(onClick = {
+                dismissKeyboard()
+                onDismiss()
+            }) {
                 Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = TextSecondary)
             }
         }
@@ -410,7 +413,7 @@ fun EditBudgetDialog(
         OutlinedTextField(
             value = nombre,
             onValueChange = { nombre = it },
-            label = { Text("Nombre del Presupuesto *", color = TextSecondary) },
+            label = { Text("Nombre del Apartado *", color = TextSecondary) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             shape = RoundedCornerShape(12.dp),
@@ -426,40 +429,11 @@ fun EditBudgetDialog(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        Text("ÍCONO DEL PRESUPUESTO", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            icons.forEach { ic ->
-                val isSel = selectedIcon == ic
-                val iconVector = when (ic) {
-                    "shopping_cart" -> Icons.Default.ShoppingCart
-                    "home" -> Icons.Default.Home
-                    "directions_car" -> Icons.Default.DirectionsCar
-                    "local_hospital" -> Icons.Default.LocalHospital
-                    "savings" -> Icons.Default.Savings
-                    "folder_open" -> Icons.Default.FolderOpen
-                    else -> Icons.Default.SportsEsports
-                }
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isSel) PrimaryLime else CardCerulean)
-                        .clickable { selectedIcon = ic },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        iconVector,
-                        contentDescription = null,
-                        tint = if (isSel) OnPrimaryDark else TextSecondary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-        }
+        AuraIconPicker(
+            selectedIcon = selectedIcon,
+            onSelectIcon = { selectedIcon = it },
+            title = "ÍCONO DEL APARTADO"
+        )
 
         Spacer(modifier = Modifier.height(20.dp))
 

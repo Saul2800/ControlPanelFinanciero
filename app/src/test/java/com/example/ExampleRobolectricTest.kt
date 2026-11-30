@@ -38,14 +38,25 @@ import com.example.data.model.Saldo4D
 import com.example.data.model.SyncConfigEntity
 import com.example.data.repository.AuraRepository
 import com.example.data.repository.DeleteResolutionMode
+import com.example.ui.components.AURA_ICON_CATALOG
+import com.example.ui.components.HeroAmountField
 import com.example.ui.components.MoveOrReassignSheet
+import com.example.ui.components.NewBudgetDialog
 import com.example.ui.components.NewFixedExpenseSheet
 import com.example.ui.components.ReconcileSheet
 import com.example.ui.components.RegisterExpenseSheet
 import com.example.ui.components.RegisterIncomeSheet
+import com.example.ui.components.dateStrToUtcMillis
+import com.example.ui.components.formatAuraDateLabel
+import com.example.ui.components.getAuraIcon
 import com.example.ui.components.getSelectableMonths
 import com.example.ui.components.sanitizeDecimalAmountValue
+import com.example.ui.components.utcMillisToDateStr
 import com.example.ui.theme.MyApplicationTheme
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.performImeAction
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -211,14 +222,14 @@ class ExampleRobolectricTest {
         val mes = "2026-11"
         val duenoId = repository.insertDueno("Carlos", false, "#96D20A").getOrThrow()
 
-        // Cuenta con $0 debe fallar
-        val zeroAccountResult = repository.insertCuenta("Efectivo", "EFECTIVO", "MXN", 0.0, duenoId, mes)
-        assertTrue(zeroAccountResult.isFailure)
+        // Cuenta con $0 debe tener éxito con saldo 0 y bloquear creación de apartados desde ella
+        val zeroAccountId = repository.insertCuenta("Efectivo", "EFECTIVO", "MXN", 0.0, duenoId, mes).getOrThrow()
+        assertTrue(repository.insertDestino(duenoId, "Comida", "shopping_cart", zeroAccountId, 100.0, mes).isFailure)
 
         // Cuenta con $10,000 crea cuenta y deposita en General
         val cuentaId = repository.insertCuenta("BBVA", "BANCO", "MXN", 10000.0, duenoId, mes).getOrThrow()
 
-        // Presupuesto sin fondos o sin cuenta debe fallar
+        // Apartado sin fondos suficientes o sin cuenta debe fallar
         assertTrue(repository.insertDestino(duenoId, "Comida", "shopping_cart", null, 1000.0, mes).isFailure)
         assertTrue(repository.insertDestino(duenoId, "Comida", "shopping_cart", cuentaId, 0.0, mes).isFailure)
         assertTrue(repository.insertDestino(duenoId, "Comida", "shopping_cart", cuentaId, 15000.0, mes).isFailure)
@@ -1196,7 +1207,7 @@ class ExampleRobolectricTest {
                         presupuestos = samplePresupuestos,
                         categorias = sampleCats,
                         onDismiss = {},
-                        onSubmit = { _, _, _, _, _, _, _, _, _ -> },
+                        onSubmit = { _, _, _, _, _, _, _, _, _, _ -> },
                         onOpenNewCategory = {},
                         onDirtyChange = { expenseDirty = it }
                     )
@@ -1207,7 +1218,7 @@ class ExampleRobolectricTest {
                         categorias = sampleCats,
                         onDismiss = {},
                         onOpenNewBudget = {},
-                        onSubmit = { _, _, _, _, _ -> },
+                        onSubmit = { _, _, _, _, _, _ -> },
                         onDirtyChange = { incomeDirty = it }
                     )
                     2 -> MoveOrReassignSheet(
@@ -1220,11 +1231,11 @@ class ExampleRobolectricTest {
                         paridadUsdMxn = 20.0,
                         baseCurrency = "MXN",
                         onDismiss = {},
-                        onConfirmTransfer = { _, _, _, _, _, _, _, _, _ -> },
-                        onConfirmReassign = { _, _, _, _, _, _ -> },
-                        onRegistrarPrestamo = { _, _, _, _, _, _, _, _, _, _ -> },
-                        onAbonarDeuda = { _, _, _, _, _, _, _, _ -> },
-                        onCondonarDeuda = { _, _, _, _ -> },
+                        onConfirmTransfer = { _, _, _, _, _, _, _, _, _, _ -> },
+                        onConfirmReassign = { _, _, _, _, _, _, _ -> },
+                        onRegistrarPrestamo = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onAbonarDeuda = { _, _, _, _, _, _, _, _, _ -> },
+                        onCondonarDeuda = { _, _, _, _, _ -> },
                         onDirtyChange = { moveDirty = it }
                     )
                     3 -> ReconcileSheet(
@@ -1232,7 +1243,7 @@ class ExampleRobolectricTest {
                         duenos = sampleDuenos,
                         presupuestos = samplePresupuestos,
                         onDismiss = {},
-                        onConfirm = { _, _, _, _, _, _ -> },
+                        onConfirm = { _, _, _, _, _, _, _ -> },
                         onDirtyChange = { reconcileDirty = it }
                     )
                     4 -> NewFixedExpenseSheet(
@@ -1367,7 +1378,7 @@ class ExampleRobolectricTest {
                             onDismiss = {
                                 if (hasUnsavedChanges) showDiscardDialog = true else showSheet = false
                             },
-                            onSubmit = { _, _, _, _, _, _, _, _, _ -> showSheet = false },
+                            onSubmit = { _, _, _, _, _, _, _, _, _, _ -> showSheet = false },
                             onOpenNewCategory = {},
                             onDirtyChange = { hasUnsavedChanges = it }
                         )
@@ -1479,7 +1490,7 @@ class ExampleRobolectricTest {
                         presupuestos = samplePresupuestos,
                         categorias = sampleCats,
                         onDismiss = {},
-                        onSubmit = { _, _, _, _, _, _, _, _, _ -> },
+                        onSubmit = { _, _, _, _, _, _, _, _, _, _ -> },
                         onOpenNewCategory = {}
                     )
                     2 -> RegisterIncomeSheet(
@@ -1489,7 +1500,7 @@ class ExampleRobolectricTest {
                         categorias = sampleCats,
                         onDismiss = {},
                         onOpenNewBudget = {},
-                        onSubmit = { _, _, _, _, _ -> }
+                        onSubmit = { _, _, _, _, _, _ -> }
                     )
                     3 -> MoveOrReassignSheet(
                         cuentas = sampleCuentas,
@@ -1504,11 +1515,11 @@ class ExampleRobolectricTest {
                         baseCurrency = "MXN",
                         initialTab = 0,
                         onDismiss = {},
-                        onConfirmTransfer = { _, _, _, _, _, _, _, _, _ -> },
-                        onConfirmReassign = { _, _, _, _, _, _ -> },
-                        onRegistrarPrestamo = { _, _, _, _, _, _, _, _, _, _ -> },
-                        onAbonarDeuda = { _, _, _, _, _, _, _, _ -> },
-                        onCondonarDeuda = { _, _, _, _ -> }
+                        onConfirmTransfer = { _, _, _, _, _, _, _, _, _, _ -> },
+                        onConfirmReassign = { _, _, _, _, _, _, _ -> },
+                        onRegistrarPrestamo = { _, _, _, _, _, _, _, _, _, _, _ -> },
+                        onAbonarDeuda = { _, _, _, _, _, _, _, _, _ -> },
+                        onCondonarDeuda = { _, _, _, _, _ -> }
                     )
                     4 -> ReconcileSheet(
                         cuentas = listOf(
@@ -1523,7 +1534,7 @@ class ExampleRobolectricTest {
                         duenos = sampleDuenos,
                         presupuestos = samplePresupuestos,
                         onDismiss = {},
-                        onConfirm = { _, _, _, _, _, _ -> }
+                        onConfirm = { _, _, _, _, _, _, _ -> }
                     )
                 }
             }
@@ -1552,7 +1563,7 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("fixed_owner_chip_3").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("fixed_budget_selector").performScrollTo()
-        composeTestRule.onNodeWithText("Sin presupuestos para este dueño").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sin apartados para este dueño").assertIsDisplayed()
         composeTestRule.onNodeWithTag("fixed_account_selector").performScrollTo()
         composeTestRule.onNodeWithText("Sin cuentas para este dueño").assertIsDisplayed()
         composeTestRule.onNodeWithText("Hogar Carlos").assertDoesNotExist()
@@ -1570,7 +1581,7 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithTag("expense_account_selector").performScrollTo()
         composeTestRule.onNodeWithText("Sin cuentas").assertIsDisplayed()
         composeTestRule.onNodeWithTag("expense_budget_selector").performScrollTo()
-        composeTestRule.onNodeWithText("Sin presup.").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sin apart.").assertIsDisplayed()
         composeTestRule.onNodeWithText("Hogar Carlos").assertDoesNotExist()
 
         // 3. RegisterIncomeSheet: al seleccionar Pedro muestra cuenta vacía
@@ -1609,7 +1620,7 @@ class ExampleRobolectricTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("submit_loan_button").assertIsEnabled()
 
-        // 5. ReconcileSheet: seleccionar Banco Pedro actualiza dueño a Pedro y muestra "Sin presupuestos para este dueño"
+        // 5. ReconcileSheet: seleccionar Banco Pedro actualiza dueño a Pedro y muestra "Sin apartados para este dueño"
         activeModal = 4
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("reconcile_account_selector").performScrollTo().performClick()
@@ -1617,7 +1628,7 @@ class ExampleRobolectricTest {
         composeTestRule.onNodeWithText("Banco Pedro ($200.00 MXN)").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("reconcile_budget_selector").performScrollTo()
-        composeTestRule.onNodeWithText("Sin presupuestos para este dueño").assertIsDisplayed()
+        composeTestRule.onNodeWithText("Sin apartados para este dueño").assertIsDisplayed()
         composeTestRule.onNodeWithText("Hogar Carlos").assertDoesNotExist()
     }
 
@@ -1677,7 +1688,9 @@ class ExampleRobolectricTest {
         var saldos = repository.calculateSaldos4D(movs)
         assertEquals(4000.0, saldos.filter { it.cuentaId == cuentaId }.sumOf { it.saldo }, 0.01)
 
-        val ingresoPart = movs.first { it.tipoMovimiento == "INGRESO" && it.destinoDestinoId == generalId }
+        val ingresoPart = movs.first {
+            it.tipoMovimiento == "INGRESO" && it.destinoDestinoId == generalId && it.descripcion == "Bono dividido"
+        }
         assertNotNull(ingresoPart.operacionPadreId)
 
         // Cancelar cualquiera de las partes de la operación atómica
@@ -1768,5 +1781,546 @@ class ExampleRobolectricTest {
         assertEquals(5000.0, saldos.filter { it.cuentaId == cFamiliar }.sumOf { it.saldo }, 0.01)
         assertTrue(deudas.isEmpty())
     }
+
+    @Test
+    fun `negative balance account creates pre-existing debt without touching creditor balance and supports liquidation`() = runBlocking {
+        repository.ensureInitialized(seedDemoOnEmpty = false)
+        val mes = "2026-11"
+        val carlosId = repository.insertDueno("Carlos", false, "#96D20A").getOrThrow()
+        val familiarId = repository.insertDueno("Familiar", false, "#86D0F7").getOrThrow()
+
+        val cCarlosPos = repository.insertCuenta("BBVA Carlos", "BANCO", "MXN", 3000.0, carlosId, mes).getOrThrow()
+        val cFamiliar = repository.insertCuenta("Santander Familiar", "BANCO", "MXN", 4000.0, familiarId, mes).getOrThrow()
+        val destCarlosGen = repository.destinos.first().first { it.duenoId == carlosId && it.nombre == "General" }.id
+        val destFamiliarGen = repository.destinos.first().first { it.duenoId == familiarId && it.nombre == "General" }.id
+
+        // 1. Cuenta con saldo negativo sin acreedor debe fallar
+        assertTrue(repository.insertCuenta("Tarjeta Roja", "BANCO", "MXN", -500.0, carlosId, mes).isFailure)
+
+        // 2. Cuenta de Carlos con -$500 adeudados a Familiar (deuda previa existente -> NO altera los $4,000 de Familiar)
+        val cTarjeta = repository.insertCuenta(
+            nombre = "Tarjeta Roja",
+            tipo = "BANCO",
+            moneda = "MXN",
+            saldoInicial = -500.0,
+            duenoId = carlosId,
+            mesContable = mes,
+            acreedorDuenoId = familiarId,
+            acreedorCuentaId = cFamiliar,
+            acreedorDestinoId = destFamiliarGen
+        ).getOrThrow()
+
+        var movs = repository.getAllMovimientos().first()
+        var saldos = repository.calculateSaldos4D(movs)
+        val duenos = repository.duenos.first()
+        val cuentasMap = repository.cuentas.first().associateBy { it.id }
+
+        assertEquals(-500.0, saldos.filter { it.cuentaId == cTarjeta }.sumOf { it.saldo }, 0.01)
+        assertEquals(4000.0, saldos.filter { it.cuentaId == cFamiliar }.sumOf { it.saldo }, 0.01)
+
+        // Bloqueado apartar desde cuenta con saldo negativo
+        assertTrue(repository.insertDestino(carlosId, "Extra", "savings", cTarjeta, 100.0, mes).isFailure)
+
+        // La deuda automática aparece pendiente en Deudas Cruzadas
+        var deudas = repository.calculateDeudasCruzadasDetalle(movs, duenos, cuentasMap)
+        assertEquals(1, deudas.size)
+        assertEquals(carlosId, deudas[0].duenoDeudorId)
+        assertEquals(familiarId, deudas[0].duenoAcreedorId)
+        assertEquals(500.0, deudas[0].montoPendiente, 0.01)
+
+        // Liquidar la deuda desde BBVA Carlos -> Santander Familiar
+        repository.abonarDeudaCruzada(
+            fecha = "2026-11-18",
+            mesContable = mes,
+            duenoDeudorId = carlosId,
+            cuentaOrigenId = cCarlosPos,
+            destinoOrigenId = destCarlosGen,
+            duenoAcreedorId = familiarId,
+            cuentaDestinoId = cFamiliar,
+            destinoDestinoId = destFamiliarGen,
+            montoSalida = 500.0,
+            descripcion = "Liquidación deuda tarjeta"
+        ).getOrThrow()
+
+        movs = repository.getAllMovimientos().first()
+        saldos = repository.calculateSaldos4D(movs)
+        deudas = repository.calculateDeudasCruzadasDetalle(movs, duenos, cuentasMap)
+        assertTrue(deudas.isEmpty())
+        assertEquals(2500.0, saldos.filter { it.cuentaId == cCarlosPos }.sumOf { it.saldo }, 0.01)
+        assertEquals(4500.0, saldos.filter { it.cuentaId == cFamiliar }.sumOf { it.saldo }, 0.01)
+    }
+
+    @Test
+    fun `same-owner negative balance account and self-loan work across own accounts`() = runBlocking {
+        repository.ensureInitialized(seedDemoOnEmpty = false)
+        val mes = "2026-11"
+        val carlosId = repository.insertDueno("Carlos", false, "#96D20A").getOrThrow()
+        val cAhorro = repository.insertCuenta("Ahorro Carlos", "AHORRO", "MXN", 2000.0, carlosId, mes).getOrThrow()
+        val destCarlosGen = repository.destinos.first().first { it.duenoId == carlosId && it.nombre == "General" }.id
+
+        // 1. Cuenta de Carlos con -$300 adeudados a su propia cuenta Ahorro Carlos
+        val cSobregiro = repository.insertCuenta(
+            nombre = "Efectivo Sobregirado",
+            tipo = "EFECTIVO",
+            moneda = "MXN",
+            saldoInicial = -300.0,
+            duenoId = carlosId,
+            mesContable = mes,
+            acreedorDuenoId = carlosId,
+            acreedorCuentaId = cAhorro,
+            acreedorDestinoId = destCarlosGen
+        ).getOrThrow()
+
+        var movs = repository.getAllMovimientos().first()
+        var saldos = repository.calculateSaldos4D(movs)
+        val duenos = repository.duenos.first()
+        val cuentasMap = repository.cuentas.first().associateBy { it.id }
+
+        // Ahorro permanece intacto en $2,000, Efectivo Sobregirado en -$300, deuda propia pendiente = $300
+        assertEquals(2000.0, saldos.filter { it.cuentaId == cAhorro }.sumOf { it.saldo }, 0.01)
+        assertEquals(-300.0, saldos.filter { it.cuentaId == cSobregiro }.sumOf { it.saldo }, 0.01)
+        var deudas = repository.calculateDeudasCruzadasDetalle(movs, duenos, cuentasMap)
+        assertEquals(1, deudas.size)
+        assertEquals(carlosId, deudas[0].duenoDeudorId)
+        assertEquals(carlosId, deudas[0].duenoAcreedorId)
+        assertEquals(300.0, deudas[0].montoPendiente, 0.01)
+
+        // 2. Autopréstamo desde Ahorro Carlos -> Efectivo Sobregirado por $300 via registrarPrestamoEntreDuenos
+        repository.registrarPrestamoEntreDuenos(
+            fecha = "2026-11-20",
+            mesContable = mes,
+            duenoAcreedorId = carlosId,
+            cuentaAcreedorId = cAhorro,
+            destinoAcreedorId = destCarlosGen,
+            duenoDeudorId = carlosId,
+            monto = 300.0,
+            gastoDirecto = false,
+            cuentaDeudorId = cSobregiro,
+            destinoDeudorId = destCarlosGen,
+            descripcion = "Cubrir sobregiro"
+        ).getOrThrow()
+
+        movs = repository.getAllMovimientos().first()
+        saldos = repository.calculateSaldos4D(movs)
+        assertEquals(1700.0, saldos.filter { it.cuentaId == cAhorro }.sumOf { it.saldo }, 0.01)
+        assertEquals(0.0, saldos.filter { it.cuentaId == cSobregiro }.sumOf { it.saldo }, 0.01)
+    }
+
+    @Test
+    fun `insertDestinoMultifuente funds single apartado across MXN and USD accounts, validates errors, and cancels atomically`() = runBlocking {
+        repository.ensureInitialized(seedDemoOnEmpty = false)
+        val mes = "2026-11"
+        repository.saveSyncConfig(
+            SyncConfigEntity(id = 1, paridadUsdMxn = 20.0, divisaBase = "MXN")
+        )
+
+        val carlosId = repository.insertDueno("Carlos", false, "#96D20A").getOrThrow()
+        val familiarId = repository.insertDueno("Familiar", false, "#86D0F7").getOrThrow()
+
+        val cBbva = repository.insertCuenta("BBVA", "BANCO", "MXN", 1500.0, carlosId, mes).getOrThrow()
+        val cEfectivo = repository.insertCuenta("Efectivo", "EFECTIVO", "MXN", 1000.0, carlosId, mes).getOrThrow()
+        val cUsd = repository.insertCuenta("Broker USD", "AHORRO", "USD", 100.0, carlosId, mes).getOrThrow()
+        repository.insertCuenta("Cuenta Familiar", "BANCO", "MXN", 500.0, familiarId, mes).getOrThrow()
+
+        val destFamiliarGen = repository.destinos.first().first { it.duenoId == familiarId && it.nombre == "General" }.id
+        val catIngresoId = repository.insertCategoria("Salario", "INGRESO", "payments")
+        repository.registrarIngresoDividido(
+            fecha = "2026-11-05",
+            mesContable = mes,
+            cuentaDestinoId = cEfectivo,
+            duenoDestinoId = familiarId,
+            categoriaId = catIngresoId,
+            descripcion = "Aporte Familiar",
+            asignaciones = listOf(destFamiliarGen to 2000.0)
+        ).getOrThrow()
+
+        val destinosAntes = repository.destinos.first().size
+
+        // 1. Suma no coincide con montoTotalEsperadoBase -> falla sin crear apartado huérfano
+        val mismatchRes = repository.insertDestinoMultifuente(
+            duenoId = carlosId,
+            nombre = "Vacaciones",
+            icono = "savings",
+            asignacionesPorCuenta = listOf(cBbva to 800.0, cUsd to 50.0), // 800 + 1000 = 1800 != 2000
+            mesContable = mes,
+            montoTotalEsperadoBase = 2000.0
+        )
+        assertTrue(mismatchRes.isFailure)
+        assertEquals(destinosAntes, repository.destinos.first().size)
+
+        // 2. Excede saldo de una cuenta (BBVA tiene 1500) -> falla sin crear apartado huérfano
+        val exceedRes = repository.insertDestinoMultifuente(
+            duenoId = carlosId,
+            nombre = "Vacaciones",
+            icono = "savings",
+            asignacionesPorCuenta = listOf(cBbva to 1600.0, cEfectivo to 400.0),
+            mesContable = mes,
+            montoTotalEsperadoBase = 2000.0
+        )
+        assertTrue(exceedRes.isFailure)
+        assertEquals(destinosAntes, repository.destinos.first().size)
+
+        // 3. Excede participación de Carlos en cuenta compartida (Carlos 1000, Familiar 2000) -> falla
+        val sharedExceedRes = repository.insertDestinoMultifuente(
+            duenoId = carlosId,
+            nombre = "Vacaciones",
+            icono = "savings",
+            asignacionesPorCuenta = listOf(cEfectivo to 1200.0, cBbva to 800.0),
+            mesContable = mes,
+            montoTotalEsperadoBase = 2000.0
+        )
+        assertTrue(sharedExceedRes.isFailure)
+        assertEquals(destinosAntes, repository.destinos.first().size)
+
+        // 4. Creación multifuente exitosa: 1,000 MXN (BBVA) + 500 MXN (Efectivo) + 50 USD (Broker = 1,000 MXN) = 2,500 MXN
+        val vacId = repository.insertDestinoMultifuente(
+            duenoId = carlosId,
+            nombre = "Vacaciones",
+            icono = "savings",
+            asignacionesPorCuenta = listOf(cBbva to 1000.0, cEfectivo to 500.0, cUsd to 50.0),
+            mesContable = mes,
+            montoTotalEsperadoBase = 2500.0
+        ).getOrThrow()
+
+        var movs = repository.getAllMovimientos().first()
+        var saldos = repository.calculateSaldos4D(movs)
+        val cuentasList = repository.cuentas.first()
+        val duenosList = repository.duenos.first()
+        val destinosList = repository.destinos.first()
+
+        val resumenes = repository.calculatePresupuestosResumen(
+            destinos = destinosList,
+            duenos = duenosList,
+            cuentas = cuentasList,
+            saldos4D = saldos,
+            movimientos = movs,
+            mesActual = mes,
+            paridadUsdMxn = 20.0,
+            baseCurrency = "MXN"
+        )
+        val vacResumen = resumenes.first { it.destino.id == vacId }
+        assertEquals(2500.0, vacResumen.saldoDisponible, 0.01)
+        assertEquals(3, vacResumen.respaldosFisicos.size)
+        assertEquals(1000.0, vacResumen.respaldosFisicos.first { it.cuentaNombre == "BBVA" }.montoOriginal, 0.01)
+        assertEquals(500.0, vacResumen.respaldosFisicos.first { it.cuentaNombre == "Efectivo" }.montoOriginal, 0.01)
+        assertEquals(50.0, vacResumen.respaldosFisicos.first { it.cuentaNombre == "Broker USD" }.montoOriginal, 0.01)
+        assertEquals(1000.0, vacResumen.respaldosFisicos.first { it.cuentaNombre == "Broker USD" }.monto, 0.01)
+
+        // Participación de Familiar en Efectivo intacta ($2,000)
+        assertEquals(2000.0, saldos.filter { it.cuentaId == cEfectivo && it.duenoId == familiarId }.sumOf { it.saldo }, 0.01)
+
+        // 5. Cancelar uno de los movimientos ligados debe revertir todas las fuentes atómicamente
+        val reasignacionesVac = movs.filter { it.tipoMovimiento == "REASIGNACION" && it.destinoDestinoId == vacId }
+        assertEquals(3, reasignacionesVac.size)
+        assertNotNull(reasignacionesVac.first().operacionPadreId)
+        repository.cancelarMovimiento(reasignacionesVac.first().id).getOrThrow()
+
+        movs = repository.getAllMovimientos().first()
+        saldos = repository.calculateSaldos4D(movs)
+        val destCarlosGen = destinosList.first { it.duenoId == carlosId && it.nombre == "General" }.id
+        assertEquals(0.0, saldos.filter { it.destinoId == vacId }.sumOf { it.saldo }, 0.01)
+        assertEquals(1500.0, saldos.filter { it.cuentaId == cBbva && it.duenoId == carlosId && it.destinoId == destCarlosGen }.sumOf { it.saldo }, 0.01)
+        assertEquals(1000.0, saldos.filter { it.cuentaId == cEfectivo && it.duenoId == carlosId && it.destinoId == destCarlosGen }.sumOf { it.saldo }, 0.01)
+        assertEquals(100.0, saldos.filter { it.cuentaId == cUsd && it.duenoId == carlosId && it.destinoId == destCarlosGen }.sumOf { it.saldo }, 0.01)
+    }
+
+    @Test
+    fun `newBudgetDialog_multifuente_validates_sum_and_submits_with_currency_conversion`() {
+        val carlos = DuenoEntity(id = 1L, nombre = "Carlos", esFondoAhorro = false, colorHex = "#96D20A")
+        val duenos = listOf(
+            DuenoResumen(
+                dueno = carlos,
+                saldoFisicoTotal = 3500.0,
+                dineroLibre = 3500.0,
+                compromisosFijos = 0.0,
+                porcentajePatrimonio = 100f,
+                cuentasCount = 2
+            )
+        )
+        val cBbva = CuentaResumen(
+            cuenta = CuentaEntity(id = 1L, nombre = "BBVA", tipo = "BANCO", moneda = "MXN", habilitada = true),
+            saldoFisico = 1500.0,
+            saldoDisponibleReal = 1500.0,
+            desglosePorDueno = mapOf(1L to 1500.0),
+            desglosePorPresupuesto = emptyMap()
+        )
+        val cUsd = CuentaResumen(
+            cuenta = CuentaEntity(id = 2L, nombre = "Broker USD", tipo = "AHORRO", moneda = "USD", habilitada = true),
+            saldoFisico = 100.0,
+            saldoDisponibleReal = 100.0,
+            desglosePorDueno = mapOf(1L to 100.0),
+            desglosePorPresupuesto = emptyMap()
+        )
+
+        var submittedArgs: Triple<String, List<Pair<Long, Double>>, Double>? = null
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                NewBudgetDialog(
+                    duenos = duenos,
+                    cuentas = listOf(cBbva, cUsd),
+                    initialDuenoId = 1L,
+                    paridadUsdMxn = 20.0,
+                    baseCurrency = "MXN",
+                    onDismiss = {},
+                    onSubmit = { _, nombre, _, asignaciones, total ->
+                        submittedArgs = Triple(nombre, asignaciones, total)
+                    }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("budget_name_input").performTextInput("Viaje")
+        composeTestRule.onNodeWithTag("budget_total_amount_input").performScrollTo().performTextInput("2500.00")
+
+        // Primera cuenta (BBVA) preseleccionada: ingresa 1500 MXN -> falta 1000 MXN, botón bloqueado
+        composeTestRule.onNodeWithTag("budget_source_amount_input_1").performScrollTo().performTextInput("1500")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("create_budget_submit_btn").performScrollTo().assertIsNotEnabled()
+
+        // Seleccionar Broker USD e ingresar 60 USD (1500 + 1200 = 2700 MXN != 2500 MXN) -> bloqueado
+        composeTestRule.onNodeWithTag("budget_source_checkbox_2").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("budget_source_amount_input_2").performScrollTo().performTextInput("60")
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("create_budget_submit_btn").performScrollTo().assertIsNotEnabled()
+
+        // Pulsar "Completar 50.00 USD" -> suma exacta 2500.00 MXN -> botón habilitado
+        composeTestRule.onNodeWithTag("budget_source_fill_2").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("create_budget_submit_btn").performScrollTo().assertIsEnabled()
+
+        composeTestRule.onNodeWithTag("create_budget_submit_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        val result = submittedArgs
+        assertNotNull(result)
+        assertEquals("Viaje", result!!.first)
+        assertEquals(listOf(1L to 1500.0, 2L to 50.0), result.second)
+        assertEquals(2500.0, result.third, 0.01)
+    }
+
+    @Test
+    fun `insertCategoriaSafe prevents case-insensitive duplicates and returns new category id`() = runBlocking {
+        repository.ensureInitialized(seedDemoOnEmpty = false)
+        val firstId = repository.insertCategoriaSafe("Gimnasio", "GASTO", "fitness_center").getOrThrow()
+        assertTrue(firstId > 0L)
+
+        val dupRes = repository.insertCategoriaSafe("  gimnasio ", "GASTO", "restaurant")
+        assertTrue(dupRes.isFailure)
+
+        val cats = repository.categorias.first()
+        assertEquals(1, cats.count { it.nombre.equals("Gimnasio", ignoreCase = true) })
+        assertEquals("fitness_center", cats.first { it.id == firstId }.icono)
+    }
+
+    @Test
+    fun `cuadrarCuenta and custom fecha movements store selected date`() = runBlocking {
+        repository.ensureInitialized(seedDemoOnEmpty = false)
+        val mes = "2026-10"
+        val duenoId = repository.insertDueno("Carlos", false, "#96D20A").getOrThrow()
+        val cuentaId = repository.insertCuenta("Efectivo", "EFECTIVO", "MXN", 1000.0, duenoId, mes).getOrThrow()
+        val generalId = repository.destinos.first().first { it.duenoId == duenoId && it.nombre == "General" }.id
+        val catId = repository.insertCategoriaSafe("Varios", "AMBOS", "category").getOrThrow()
+
+        repository.registrarGasto("2026-10-08", mes, cuentaId, duenoId, generalId, catId, 150.0, "Café").getOrThrow()
+        repository.cuadrarCuenta(
+            cuentaId = cuentaId,
+            mesContable = mes,
+            saldoTeorico = 850.0,
+            saldoFisicoReal = 800.0,
+            duenoAbsorbeId = duenoId,
+            destinoAbsorbeId = generalId,
+            nota = "Conteo manual",
+            fecha = "2026-10-12"
+        ).getOrThrow()
+
+        val movs = repository.getAllMovimientos().first()
+        assertTrue(movs.any { it.tipoMovimiento == "GASTO" && it.fechaOperacion == "2026-10-08" && it.mesContable == "2026-10" })
+        assertTrue(movs.any { it.tipoMovimiento == "AJUSTE" && it.fechaOperacion == "2026-10-12" && it.mesContable == "2026-10" })
+    }
+
+    @Test
+    fun `auraIconCatalog has rich lightweight vector catalog and UTC date roundtrip is exact`() {
+        assertTrue(AURA_ICON_CATALOG.size >= 40)
+        AURA_ICON_CATALOG.forEach { option ->
+            assertNotNull(getAuraIcon(option.key))
+        }
+        assertEquals("2026-10-15", utcMillisToDateStr(dateStrToUtcMillis("2026-10-15")))
+        assertEquals("2026-01-01", utcMillisToDateStr(dateStrToUtcMillis("2026-01-01")))
+        assertTrue(formatAuraDateLabel("2026-10-15").contains("15"))
+    }
+
+    @Test
+    fun `registerExpenseSheet inline category creation preserves draft state and selects new category`() {
+        val sampleCuentas = listOf(
+            CuentaResumen(
+                cuenta = CuentaEntity(id = 1L, nombre = "BBVA", tipo = "BANCO", moneda = "MXN", habilitada = true, duenoPrincipalId = 1L),
+                saldoFisico = 5000.0,
+                saldoDisponibleReal = 5000.0,
+                desglosePorDueno = mapOf(1L to 5000.0)
+            )
+        )
+        val sampleDuenos = listOf(
+            DuenoResumen(dueno = DuenoEntity(id = 1L, nombre = "Carlos"), saldoFisicoTotal = 5000.0, dineroLibre = 5000.0, compromisosFijos = 0.0, porcentajePatrimonio = 100f, cuentasCount = 1)
+        )
+        val samplePresupuestos = listOf(
+            PresupuestoResumen(destino = DestinoEntity(id = 10L, duenoId = 1L, nombre = "General"), duenoNombre = "Carlos", saldoDisponible = 5000.0, asignadoMes = 5000.0, gastadoMes = 0.0, limite = 5000.0)
+        )
+        var categoriesState by mutableStateOf(
+            listOf(CategoriaEntity(id = 1L, nombre = "Comida", tipo = "GASTO", icono = "restaurant"))
+        )
+        var submittedCatId: Long? = null
+        var submittedAmount: Double? = null
+        var submittedDesc: String? = null
+        var submittedDate: String? = null
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                RegisterExpenseSheet(
+                    cuentas = sampleCuentas,
+                    duenos = sampleDuenos,
+                    presupuestos = samplePresupuestos,
+                    categorias = categoriesState,
+                    mesContable = "2026-10",
+                    onDismiss = {},
+                    onSubmit = { _, _, _, catId, monto, desc, _, _, _, fecha ->
+                        submittedCatId = catId
+                        submittedAmount = monto
+                        submittedDesc = desc
+                        submittedDate = fecha
+                    },
+                    onCreateCategory = { nombre, tipo, icono, onCreated ->
+                        val newId = 99L
+                        categoriesState = categoriesState + CategoriaEntity(id = newId, nombre = nombre, tipo = tipo, icono = icono)
+                        onCreated(newId)
+                    }
+                )
+            }
+        }
+
+        // Llenar borrador del gasto antes de crear nueva categoría
+        composeTestRule.onNodeWithTag("expense_amount_input").performTextInput("420.50")
+        composeTestRule.onNodeWithTag("expense_concept_input").performScrollTo().performTextInput("Mensualidad gym")
+        composeTestRule.waitForIdle()
+
+        // Abrir creación inline de categoría desde el gasto
+        composeTestRule.onNodeWithTag("expense_categories_row").performScrollTo()
+        composeTestRule.onNodeWithTag("expense_new_category_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("new_category_name_input").performScrollTo().performTextInput("Gimnasio")
+        composeTestRule.onNodeWithTag("icon_picker_expand_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("icon_option_fitness_center").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("new_category_submit_btn").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        // Vuelve al mismo gasto conservando monto y concepto, con "Gimnasio" autoseleccionada
+        composeTestRule.onNodeWithText("Gimnasio").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("submit_expense_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(99L, submittedCatId)
+        assertEquals(420.50, submittedAmount ?: 0.0, 0.01)
+        assertEquals("Mensualidad gym", submittedDesc)
+        assertNotNull(submittedDate)
+        assertTrue(submittedDate!!.startsWith("2026-10-"))
+    }
+
+    @Test
+    fun `registerIncomeSheet inline category creation preserves draft state and selects new category`() {
+        val sampleCuentas = listOf(
+            CuentaResumen(
+                cuenta = CuentaEntity(id = 1L, nombre = "BBVA", tipo = "BANCO", moneda = "MXN", habilitada = true, duenoPrincipalId = 1L),
+                saldoFisico = 1000.0,
+                saldoDisponibleReal = 1000.0,
+                desglosePorDueno = mapOf(1L to 1000.0)
+            )
+        )
+        val sampleDuenos = listOf(
+            DuenoResumen(dueno = DuenoEntity(id = 1L, nombre = "Carlos"), saldoFisicoTotal = 1000.0, dineroLibre = 1000.0, compromisosFijos = 0.0, porcentajePatrimonio = 100f, cuentasCount = 1)
+        )
+        val samplePresupuestos = listOf(
+            PresupuestoResumen(destino = DestinoEntity(id = 10L, duenoId = 1L, nombre = "General"), duenoNombre = "Carlos", saldoDisponible = 1000.0, asignadoMes = 1000.0, gastadoMes = 0.0, limite = 1000.0)
+        )
+        var categoriesState by mutableStateOf(
+            listOf(CategoriaEntity(id = 1L, nombre = "Nómina", tipo = "INGRESO", icono = "payments"))
+        )
+        var submittedCatId: Long? = null
+        var submittedDesc: String? = null
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                RegisterIncomeSheet(
+                    cuentas = sampleCuentas,
+                    duenos = sampleDuenos,
+                    presupuestos = samplePresupuestos,
+                    categorias = categoriesState,
+                    mesContable = "2026-11",
+                    onDismiss = {},
+                    onOpenNewBudget = {},
+                    onSubmit = { _, _, catId, desc, _, _ ->
+                        submittedCatId = catId
+                        submittedDesc = desc
+                    },
+                    onCreateCategory = { nombre, tipo, icono, onCreated ->
+                        val newId = 77L
+                        categoriesState = categoriesState + CategoriaEntity(id = newId, nombre = nombre, tipo = tipo, icono = icono)
+                        onCreated(newId)
+                    }
+                )
+            }
+        }
+
+        composeTestRule.onNodeWithTag("income_amount_input").performTextInput("1500")
+        composeTestRule.onNodeWithTag("income_concept_input").performScrollTo().performTextInput("Venta laptop")
+        composeTestRule.onNodeWithTag("income_categories_row").performScrollTo()
+        composeTestRule.onNodeWithTag("income_new_category_btn").performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("new_category_name_input").performScrollTo().performTextInput("Ventas")
+        composeTestRule.onNodeWithTag("icon_picker_expand_toggle").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("icon_option_work").performScrollTo().performClick()
+        composeTestRule.onNodeWithTag("new_category_submit_btn").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithText("Ventas").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("submit_income_button").performClick()
+        composeTestRule.waitForIdle()
+
+        assertEquals(77L, submittedCatId)
+        assertEquals("Venta laptop", submittedDesc)
+    }
+
+    @Test
+    fun `heroAmountField clears focus on IME Done and does not re-grab focus on subsequent edits`() {
+        var amount by mutableStateOf(TextFieldValue(""))
+
+        composeTestRule.setContent {
+            MyApplicationTheme {
+                HeroAmountField(
+                    value = amount,
+                    onValueChange = { amount = it },
+                    currency = "MXN",
+                    autoFocus = true,
+                    testTag = "hero_test_input"
+                )
+            }
+        }
+
+        composeTestRule.mainClock.advanceTimeBy(200)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("hero_test_input").assertIsFocused()
+
+        composeTestRule.onNodeWithTag("hero_test_input").performTextInput("250")
+        composeTestRule.onNodeWithTag("hero_test_input").performImeAction()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("hero_test_input").assertIsNotFocused()
+    }
 }
+
 

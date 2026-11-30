@@ -234,7 +234,7 @@ fun AnalyticsScreen(
             gastosMesList.groupBy { it.destinoOrigenId }
                 .map { (destId, list) ->
                     val pres = presupuestosMap[destId]
-                    val title = if (pres != null) "${pres.destino.nombre} (${pres.duenoNombre})" else "Sin presupuesto"
+                    val title = if (pres != null) "${pres.destino.nombre} (${pres.duenoNombre})" else "Sin apartado"
                     val sum = list.sumOf { toMxn(it.montoSalida ?: 0.0, it.cuentaOrigenId) }
                     val pct = (sum / gastoReal).toFloat().coerceIn(0f, 1f)
                     Triple(title, sum, pct)
@@ -491,7 +491,7 @@ fun AnalyticsScreen(
             ) {
                 val presLabel = activeFilterPresupuestoId?.let { presupuestosMap[it]?.destino?.nombre } ?: "Todos"
                 Text(
-                    "PRES: $presLabel",
+                    "APAR: $presLabel",
                     color = if (activeFilterPresupuestoId != null) PrimaryLime else SecondarySky,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
@@ -504,7 +504,7 @@ fun AnalyticsScreen(
                     modifier = Modifier.background(ContainerHigh)
                 ) {
                     DropdownMenuItem(
-                        text = { Text("Todos los presupuestos", color = TextPrimary) },
+                        text = { Text("Todos los apartados", color = TextPrimary) },
                         onClick = {
                             filterPresupuestoId = null
                             showPresMenu = false
@@ -933,7 +933,7 @@ fun AnalyticsScreen(
                                 .clickable { distTab = 0 }
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Text("Presupuestos", color = TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text("Apartados", color = TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         }
                         Box(
                             modifier = Modifier

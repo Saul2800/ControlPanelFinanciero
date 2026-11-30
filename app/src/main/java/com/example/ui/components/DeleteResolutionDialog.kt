@@ -125,7 +125,7 @@ fun DeleteResolutionDialog(
             val parts = mutableListOf<String>()
             if (abs(target.totalSaldoBase) >= 0.01) parts.add("Saldo: ${maskedCurrency(target.totalSaldoBase)} $baseCurrency")
             if (target.accountsCount > 0) parts.add("${target.accountsCount} cuenta(s)")
-            if (target.budgetsCount > 0) parts.add("${target.budgetsCount} presupuesto(s)")
+            if (target.budgetsCount > 0) parts.add("${target.budgetsCount} apartado(s)")
             if (target.templatesCount > 0) parts.add("${target.templatesCount} plantilla(s) fija(s)")
             if (target.pendingCount > 0) parts.add("${target.pendingCount} pendiente(s)")
             impactSummary = parts.joinToString(" • ")
@@ -140,7 +140,7 @@ fun DeleteResolutionDialog(
                 )
             }
             transferTitle = "Traspasar todo a otro dueño"
-            transferSubtitle = "Mueve su dinero, cuentas, presupuestos y plantillas fijas al dueño elegido."
+            transferSubtitle = "Mueve su dinero, cuentas, apartados y plantillas fijas al dueño elegido."
         }
 
         is DeleteEntityTarget.Account -> {
@@ -169,7 +169,7 @@ fun DeleteResolutionDialog(
                 }
             transferTitle = "Traspasar saldo a otra cuenta"
             transferSubtitle = if (target.ownerSharesCount > 1) {
-                "Conserva el reparto exacto de cada dueño y presupuesto al mover todo a la nueva cuenta."
+                "Conserva el reparto exacto de cada dueño y apartado al mover todo a la nueva cuenta."
             } else {
                 "Transfiere el dinero y redirige las plantillas/pendientes sin perder respaldo."
             }
@@ -200,8 +200,8 @@ fun DeleteResolutionDialog(
                         subtitle = "Disponible: ${maskedCurrency(it.saldoDisponible)} $baseCurrency"
                     )
                 }
-            transferTitle = "Traspasar a otro presupuesto"
-            transferSubtitle = "Reasigna el dinero restante y los pagos programados a otro presupuesto de ${target.presupuesto.duenoNombre}."
+            transferTitle = "Traspasar a otro apartado"
+            transferSubtitle = "Reasigna el dinero restante y los pagos programados a otro apartado de ${target.presupuesto.duenoNombre}."
         }
     }
 

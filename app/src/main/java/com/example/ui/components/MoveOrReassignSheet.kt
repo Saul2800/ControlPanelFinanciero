@@ -51,8 +51,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -89,6 +87,7 @@ fun MoveOrReassignSheet(
     deudasCruzadas: List<DeudaRelacionDetalle>,
     paridadUsdMxn: Double,
     baseCurrency: String = "MXN",
+    mesContable: String = getCurrentSystemMonth(),
     initialTab: Int = 0,
     initialLoanMode: Int = 0,
     selectedDebtPair: Pair<Long, Long>? = null,
@@ -102,7 +101,8 @@ fun MoveOrReassignSheet(
         montoOrigen: Double,
         montoDestino: Double,
         tipoCambio: Double,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
     onConfirmReassign: (
         cuentaId: Long,
@@ -110,7 +110,8 @@ fun MoveOrReassignSheet(
         destinoOrigenId: Long,
         destinoDestinoId: Long,
         monto: Double,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
     onRegistrarPrestamo: (
         duenoAcreedorId: Long,
@@ -122,7 +123,8 @@ fun MoveOrReassignSheet(
         cuentaDeudorId: Long?,
         destinoDeudorId: Long?,
         categoriaId: Long?,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
     onAbonarDeuda: (
         duenoDeudorId: Long,
@@ -132,14 +134,17 @@ fun MoveOrReassignSheet(
         cuentaDestinoId: Long,
         destinoDestinoId: Long,
         montoSalida: Double,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
     onCondonarDeuda: (
         duenoDeudorId: Long,
         duenoAcreedorId: Long,
         monto: Double,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
+    onCreateCategory: ((nombre: String, tipo: String, icono: String, onCreated: (Long) -> Unit) -> Unit)? = null,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
     var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 2)) } // 0 = Cuentas, 1 = Presupuestos, 2 = Préstamo
@@ -149,6 +154,7 @@ fun MoveOrReassignSheet(
 
     var amountValue by remember { mutableStateOf(TextFieldValue("")) }
     var concepto by remember { mutableStateOf("") }
+    var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
     var loanDirty by remember { mutableStateOf(false) }
 
     val enabledCuentas = cuentas.filter { it.cuenta.habilitada }
@@ -213,8 +219,7 @@ fun MoveOrReassignSheet(
     }
 
     val scrollState = rememberScrollState()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberDismissKeyboard()
 
     Column(
         modifier = Modifier
@@ -242,7 +247,10 @@ fun MoveOrReassignSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Mover / Préstamo", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            IconButton(onClick = onDismiss) {
+            IconButton(onClick = {
+                dismissKeyboard()
+                onDismiss()
+            }) {
                 Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = TextSecondary)
             }
         }
@@ -263,7 +271,10 @@ fun MoveOrReassignSheet(
                     .height(40.dp)
                     .clip(RoundedCornerShape(26.dp))
                     .background(if (selectedTab == 0) PrimaryLime else Color.Transparent)
-                    .clickable { selectedTab = 0 }
+                    .clickable {
+                        dismissKeyboard()
+                        selectedTab = 0
+                    }
                     .testTag("move_tab_accounts"),
                 contentAlignment = Alignment.Center
             ) {
@@ -289,7 +300,10 @@ fun MoveOrReassignSheet(
                     .height(40.dp)
                     .clip(RoundedCornerShape(26.dp))
                     .background(if (selectedTab == 1) PrimaryLime else Color.Transparent)
-                    .clickable { selectedTab = 1 }
+                    .clickable {
+                        dismissKeyboard()
+                        selectedTab = 1
+                    }
                     .testTag("move_tab_budgets"),
                 contentAlignment = Alignment.Center
             ) {
@@ -302,7 +316,7 @@ fun MoveOrReassignSheet(
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        "Presupuestos",
+                        "Apartados",
                         color = if (selectedTab == 1) OnPrimaryDark else TextSecondary,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
@@ -315,7 +329,10 @@ fun MoveOrReassignSheet(
                     .height(40.dp)
                     .clip(RoundedCornerShape(26.dp))
                     .background(if (selectedTab == 2) PrimaryLime else Color.Transparent)
-                    .clickable { selectedTab = 2 }
+                    .clickable {
+                        dismissKeyboard()
+                        selectedTab = 2
+                    }
                     .testTag("move_tab_loans"),
                 contentAlignment = Alignment.Center
             ) {
@@ -349,6 +366,7 @@ fun MoveOrReassignSheet(
                 deudasCruzadas = deudasCruzadas,
                 paridadUsdMxn = paridadUsdMxn,
                 baseCurrency = baseCurrency,
+                mesContable = mesContable,
                 initialLoanMode = initialLoanMode,
                 selectedDebtPair = selectedDebtPair,
                 modifier = Modifier.weight(1f, fill = false),
@@ -356,7 +374,8 @@ fun MoveOrReassignSheet(
                 onDismiss = onDismiss,
                 onRegistrarPrestamo = onRegistrarPrestamo,
                 onAbonarDeuda = onAbonarDeuda,
-                onCondonarDeuda = onCondonarDeuda
+                onCondonarDeuda = onCondonarDeuda,
+                onCreateCategory = onCreateCategory
             )
             return@Column
         }
@@ -365,7 +384,7 @@ fun MoveOrReassignSheet(
             EmptyStateCard(
                 icon = Icons.Default.SwapHoriz,
                 title = "Configura tus catálogos primero",
-                subtitle = "Habilita al menos una cuenta activa, un dueño y un presupuesto para mover fondos.",
+                subtitle = "Habilita al menos una cuenta activa, un dueño y un apartado para mover fondos.",
                 actionLabel = "Entendido",
                 onAction = onDismiss
             )
@@ -456,7 +475,10 @@ fun MoveOrReassignSheet(
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(CardCerulean)
-                .clickable { showMenuDueno = true }
+                .clickable {
+                    dismissKeyboard()
+                    showMenuDueno = true
+                }
                 .padding(12.dp)
                 .testTag("move_owner_selector")
         ) {
@@ -506,9 +528,9 @@ fun MoveOrReassignSheet(
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = if (selectedTab == 0) {
-                            "$ownerName necesita al menos 2 cuentas activas y 1 presupuesto"
+                            "$ownerName necesita al menos 2 cuentas activas y 1 apartado"
                         } else {
-                            "$ownerName necesita al menos 1 cuenta activa y 2 presupuestos"
+                            "$ownerName necesita al menos 1 cuenta activa y 2 apartados"
                         },
                         color = DebtAlertRed,
                         fontSize = 13.sp,
@@ -516,9 +538,9 @@ fun MoveOrReassignSheet(
                     )
                     Text(
                         text = if (selectedTab == 0) {
-                            "Actualmente tiene ${enabledOwnerCuentas.size} cuenta(s) activa(s) y ${duenoPresupuestos.size} presupuesto(s). Cambia de dueño arriba o crea sus cuentas primero."
+                            "Actualmente tiene ${enabledOwnerCuentas.size} cuenta(s) activa(s) y ${duenoPresupuestos.size} apartado(s). Cambia de dueño arriba o crea sus cuentas primero."
                         } else {
-                            "Actualmente tiene ${enabledOwnerCuentas.size} cuenta(s) activa(s) y ${duenoPresupuestos.size} presupuesto(s). Cambia de dueño arriba o aparta un nuevo presupuesto."
+                            "Actualmente tiene ${enabledOwnerCuentas.size} cuenta(s) activa(s) y ${duenoPresupuestos.size} apartado(s). Cambia de dueño arriba o crea un nuevo apartado."
                         },
                         color = TextSecondary,
                         fontSize = 11.sp
@@ -526,17 +548,33 @@ fun MoveOrReassignSheet(
                 }
             }
         } else {
+            // Fecha de operación & Concepto
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("FECHA DEL MOVIMIENTO", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+                AuraDatePickerChip(
+                    selectedDate = selectedDate,
+                    onDateSelected = { selectedDate = it },
+                    testTag = "move_date_selector"
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             // Concepto
             OutlinedTextField(
                 value = concepto,
                 onValueChange = { concepto = it },
                 label = { Text("Concepto", color = TextSecondary, fontSize = 11.sp) },
-                placeholder = { Text(if (selectedTab == 0) "Ej. Traspaso a inversión..." else "Ej. Ajuste entre presupuestos...", color = TextMuted) },
+                placeholder = { Text(if (selectedTab == 0) "Ej. Traspaso a inversión..." else "Ej. Ajuste entre apartados...", color = TextMuted) },
                 leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null, tint = PrimaryLime) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboardController?.hide() }),
+                keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
                 shape = RoundedCornerShape(12.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedContainerColor = CardCerulean,
@@ -561,7 +599,10 @@ fun MoveOrReassignSheet(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(CardCerulean)
-                            .clickable(enabled = ownerCuentas.isNotEmpty()) { showMenuCuentaOrig = true }
+                            .clickable(enabled = ownerCuentas.isNotEmpty()) {
+                                dismissKeyboard()
+                                showMenuCuentaOrig = true
+                            }
                             .padding(10.dp)
                             .testTag("move_origin_account_selector")
                     ) {
@@ -610,6 +651,7 @@ fun MoveOrReassignSheet(
                             .clip(CircleShape)
                             .background(ContainerHigh)
                             .clickable {
+                                dismissKeyboard()
                                 val temp = cuentaOrigenId
                                 cuentaOrigenId = cuentaDestinoId
                                 cuentaDestinoId = temp
@@ -625,7 +667,10 @@ fun MoveOrReassignSheet(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .background(CardCerulean)
-                            .clickable(enabled = ownerCuentas.isNotEmpty()) { showMenuCuentaDest = true }
+                            .clickable(enabled = ownerCuentas.isNotEmpty()) {
+                                dismissKeyboard()
+                                showMenuCuentaDest = true
+                            }
                             .padding(10.dp)
                             .testTag("move_dest_account_selector")
                     ) {
@@ -708,7 +753,10 @@ fun MoveOrReassignSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(CardCerulean)
-                            .clickable(enabled = ownerCuentas.isNotEmpty()) { showMenuReassignCuenta = true }
+                            .clickable(enabled = ownerCuentas.isNotEmpty()) {
+                                dismissKeyboard()
+                                showMenuReassignCuenta = true
+                            }
                             .padding(12.dp)
                             .testTag("reassign_account_selector")
                     ) {
@@ -772,12 +820,15 @@ fun MoveOrReassignSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(CardCerulean)
-                            .clickable(enabled = duenoPresupuestos.isNotEmpty()) { showMenuDestinoOrig = true }
+                            .clickable(enabled = duenoPresupuestos.isNotEmpty()) {
+                                dismissKeyboard()
+                                showMenuDestinoOrig = true
+                            }
                             .padding(12.dp)
                             .testTag("reassign_orig_budget_selector")
                     ) {
                         Column {
-                            Text("PRESUPUESTO ORIGEN", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text("APARTADO ORIGEN", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             Text(pOrig?.destino?.nombre ?: "Elegir origen", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             Text(budgetSlotSubtitle(pOrig), color = TextMuted, fontSize = 11.sp)
                         }
@@ -813,12 +864,15 @@ fun MoveOrReassignSheet(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(CardCerulean)
-                            .clickable(enabled = duenoPresupuestos.isNotEmpty()) { showMenuDestinoDest = true }
+                            .clickable(enabled = duenoPresupuestos.isNotEmpty()) {
+                                dismissKeyboard()
+                                showMenuDestinoDest = true
+                            }
                             .padding(12.dp)
                             .testTag("reassign_dest_budget_selector")
                     ) {
                         Column {
-                            Text("PRESUPUESTO FINAL", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text("APARTADO FINAL", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             Text(pDest?.destino?.nombre ?: "Elegir destino", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                             Text(budgetSlotSubtitle(pDest), color = TextMuted, fontSize = 11.sp)
                         }
@@ -857,6 +911,7 @@ fun MoveOrReassignSheet(
 
         Button(
             onClick = {
+                dismissKeyboard()
                 if (selectedTab == 0 && cOrig != null && cDest != null) {
                     val origBudgetId = duenoPresupuestos.firstOrNull { p ->
                         saldos4D.any { s ->
@@ -875,7 +930,8 @@ fun MoveOrReassignSheet(
                         amount,
                         convertedDestAmount,
                         rate,
-                        concepto.ifBlank { "Transferencia entre cuentas" }
+                        concepto.ifBlank { "Transferencia entre cuentas" },
+                        selectedDate
                     )
                 } else if (cReassign != null && pOrig != null && pDest != null) {
                     onConfirmReassign(
@@ -884,7 +940,8 @@ fun MoveOrReassignSheet(
                         pOrig.destino.id,
                         pDest.destino.id,
                         amount,
-                        concepto.ifBlank { "Reasignación de presupuesto" }
+                        concepto.ifBlank { "Reasignación de apartado" },
+                        selectedDate
                     )
                 }
             },

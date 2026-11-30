@@ -988,7 +988,7 @@ fun SettingsScreen(
             textContentColor = TextSecondary,
             title = { Text("¿Reiniciar aplicación a cero?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Se borrarán todos los dueños, cuentas, presupuestos, categorías, gastos fijos y movimientos de este dispositivo. La app quedará completamente vacía.")
+                Text("Se borrarán todos los dueños, cuentas, apartados, categorías, gastos fijos y movimientos de este dispositivo. La app quedará completamente vacía.")
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -1014,7 +1014,7 @@ fun SettingsScreen(
             textContentColor = TextSecondary,
             title = { Text("¿Recargar datos de ejemplo?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Se restaurarán los datos iniciales de ejemplo (Carlos, Familiar, cuentas, presupuestos y gastos fijos).")
+                Text("Se restaurarán los datos iniciales de ejemplo (Carlos, Familiar, cuentas, apartados y gastos fijos).")
             },
             confirmButton = {
                 TextButton(onClick = {

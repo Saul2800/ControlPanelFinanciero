@@ -255,7 +255,7 @@ fun DashboardScreen(
                 EmptyStateCard(
                     icon = Icons.Default.AccountBalanceWallet,
                     title = "Libro Mayor en Cero",
-                    subtitle = "Comienza creando un Dueño y tu primera cuenta para administrar ingresos, gastos y presupuestos.",
+                    subtitle = "Comienza creando un Dueño y tu primera cuenta para administrar ingresos, gastos y apartados.",
                     actionLabel = "Crear Primer Dueño",
                     onAction = { viewModel.openSheet(ActiveSheet.NUEVO_DUENO) }
                 )
@@ -331,7 +331,7 @@ fun DashboardScreen(
                                         amount = dueno.saldoFisicoTotal,
                                         fontSize = 26,
                                         showDecimals = false,
-                                        color = TextPrimary
+                                        color = if (dueno.saldoFisicoTotal < 0.0) DebtAlertRed else TextPrimary
                                     )
                                 }
                             }
@@ -361,8 +361,15 @@ fun DashboardScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.Warning, contentDescription = null, tint = DebtAlertRed, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
+                                val hasSelfDebt = uiState.deudasCruzadas.any { it.duenoDeudorId == it.duenoAcreedorId }
+                                val hasCrossOwnerDebt = uiState.deudasCruzadas.any { it.duenoDeudorId != it.duenoAcreedorId }
+                                val debtHeaderLabel = when {
+                                    hasSelfDebt && !hasCrossOwnerDebt -> "DEUDA PROPIA PENDIENTE"
+                                    hasSelfDebt && hasCrossOwnerDebt -> "DEUDAS PENDIENTES"
+                                    else -> "DEUDA ENTRE DUEÑOS"
+                                }
                                 Text(
-                                    "DEUDA ENTRE DUEÑOS",
+                                    debtHeaderLabel,
                                     color = OnDebtAlert,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
@@ -372,6 +379,7 @@ fun DashboardScreen(
                         }
 
                         uiState.deudasCruzadas.forEachIndexed { idx, deuda ->
+                            val isSelfDebt = deuda.duenoDeudorId == deuda.duenoAcreedorId
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -379,7 +387,11 @@ fun DashboardScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "${deuda.duenoDeudorNombre} debe a ${deuda.duenoAcreedorNombre}",
+                                        text = if (isSelfDebt) {
+                                            "${deuda.duenoDeudorNombre} (entre sus cuentas)"
+                                        } else {
+                                            "${deuda.duenoDeudorNombre} debe a ${deuda.duenoAcreedorNombre}"
+                                        },
                                         color = TextPrimary,
                                         fontSize = 14.sp,
                                         fontWeight = FontWeight.Bold

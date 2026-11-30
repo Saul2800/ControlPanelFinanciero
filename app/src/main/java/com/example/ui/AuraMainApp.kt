@@ -235,8 +235,9 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             duenos = uiState.duenos,
                             presupuestos = uiState.presupuestos,
                             categorias = uiState.categorias,
+                            mesContable = uiState.mesContable,
                             onDismiss = { guardedDismiss { viewModel.closeSheet() } },
-                            onSubmit = { cuentaId, duenoId, destinoId, catId, monto, desc, usarPrestamo, dResp, destResp ->
+                            onSubmit = { cuentaId, duenoId, destinoId, catId, monto, desc, usarPrestamo, dResp, destResp, fecha ->
                                 viewModel.registrarGasto(
                                     cuentaOrigenId = cuentaId,
                                     duenoOrigenId = duenoId,
@@ -246,10 +247,14 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                                     descripcion = desc,
                                     usarPrestamo = usarPrestamo,
                                     duenoRespaldoId = dResp,
-                                    destinoRespaldoId = destResp
+                                    destinoRespaldoId = destResp,
+                                    fecha = fecha
                                 )
                             },
                             onOpenNewCategory = { viewModel.openSheet(ActiveSheet.NUEVA_CATEGORIA) },
+                            onCreateCategory = { nombre, tipo, icono, onCreated ->
+                                viewModel.createCategoriaInline(nombre, tipo, icono, onCreated)
+                            },
                             onDirtyChange = { hasUnsavedChanges = it }
                         )
                     }
@@ -260,10 +265,14 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             duenos = uiState.duenos,
                             presupuestos = uiState.presupuestos,
                             categorias = uiState.categorias,
+                            mesContable = uiState.mesContable,
                             onDismiss = { guardedDismiss { viewModel.closeSheet() } },
                             onOpenNewBudget = { viewModel.openSheet(ActiveSheet.NUEVO_PRESUPUESTO) },
-                            onSubmit = { cuentaId, duenoId, catId, desc, asignaciones ->
-                                viewModel.registrarIngresoDividido(cuentaId, duenoId, catId, desc, asignaciones)
+                            onSubmit = { cuentaId, duenoId, catId, desc, asignaciones, fecha ->
+                                viewModel.registrarIngresoDividido(cuentaId, duenoId, catId, desc, asignaciones, fecha)
+                            },
+                            onCreateCategory = { nombre, tipo, icono, onCreated ->
+                                viewModel.createCategoriaInline(nombre, tipo, icono, onCreated)
                             },
                             onDirtyChange = { hasUnsavedChanges = it }
                         )
@@ -279,17 +288,18 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             deudasCruzadas = uiState.deudasCruzadas,
                             paridadUsdMxn = uiState.syncConfig?.paridadUsdMxn ?: 20.45,
                             baseCurrency = uiState.syncConfig?.divisaBase ?: "MXN",
+                            mesContable = uiState.mesContable,
                             initialTab = uiState.moveSheetInitialTab,
                             initialLoanMode = uiState.moveSheetInitialLoanMode,
                             selectedDebtPair = uiState.selectedDebtPair,
                             onDismiss = { guardedDismiss { viewModel.closeSheet() } },
-                            onConfirmTransfer = { cOrig, cDest, dId, pOrig, pDest, mOrig, mDest, tc, desc ->
-                                viewModel.moverEntreCuentas(cOrig, cDest, dId, pOrig, pDest, mOrig, mDest, tc, desc)
+                            onConfirmTransfer = { cOrig, cDest, dId, pOrig, pDest, mOrig, mDest, tc, desc, fecha ->
+                                viewModel.moverEntreCuentas(cOrig, cDest, dId, pOrig, pDest, mOrig, mDest, tc, desc, fecha)
                             },
-                            onConfirmReassign = { cId, dId, pOrig, pDest, m, desc ->
-                                viewModel.reasignarPresupuesto(cId, dId, pOrig, pDest, m, desc)
+                            onConfirmReassign = { cId, dId, pOrig, pDest, m, desc, fecha ->
+                                viewModel.reasignarPresupuesto(cId, dId, pOrig, pDest, m, desc, fecha)
                             },
-                            onRegistrarPrestamo = { dAcr, cAcr, pAcr, dDeu, monto, gastoDir, cDeu, pDeu, catId, desc ->
+                            onRegistrarPrestamo = { dAcr, cAcr, pAcr, dDeu, monto, gastoDir, cDeu, pDeu, catId, desc, fecha ->
                                 viewModel.registrarPrestamoEntreDuenos(
                                     duenoAcreedorId = dAcr,
                                     cuentaAcreedorId = cAcr,
@@ -300,10 +310,11 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                                     cuentaDeudorId = cDeu,
                                     destinoDeudorId = pDeu,
                                     categoriaId = catId,
-                                    descripcion = desc
+                                    descripcion = desc,
+                                    fecha = fecha
                                 )
                             },
-                            onAbonarDeuda = { dDeu, cOrig, pOrig, dAcr, cDest, pDest, montoSalida, desc ->
+                            onAbonarDeuda = { dDeu, cOrig, pOrig, dAcr, cDest, pDest, montoSalida, desc, fecha ->
                                 viewModel.abonarDeudaCruzada(
                                     duenoDeudorId = dDeu,
                                     cuentaOrigenId = cOrig,
@@ -312,16 +323,21 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                                     cuentaDestinoId = cDest,
                                     destinoDestinoId = pDest,
                                     montoSalida = montoSalida,
-                                    descripcion = desc
+                                    descripcion = desc,
+                                    fecha = fecha
                                 )
                             },
-                            onCondonarDeuda = { dDeu, dAcr, monto, desc ->
+                            onCondonarDeuda = { dDeu, dAcr, monto, desc, fecha ->
                                 viewModel.condonarDeudaCruzada(
                                     duenoDeudorId = dDeu,
                                     duenoAcreedorId = dAcr,
                                     monto = monto,
-                                    descripcion = desc
+                                    descripcion = desc,
+                                    fecha = fecha
                                 )
+                            },
+                            onCreateCategory = { nombre, tipo, icono, onCreated ->
+                                viewModel.createCategoriaInline(nombre, tipo, icono, onCreated)
                             },
                             onDirtyChange = { hasUnsavedChanges = it }
                         )
@@ -332,9 +348,10 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             cuentas = uiState.cuentas,
                             duenos = uiState.duenos,
                             presupuestos = uiState.presupuestos,
+                            mesContable = uiState.mesContable,
                             onDismiss = { guardedDismiss { viewModel.closeSheet() } },
-                            onConfirm = { cId, teorico, realCash, dAbs, pAbs, nota ->
-                                viewModel.cuadrarCuenta(cId, teorico, realCash, dAbs, pAbs, nota)
+                            onConfirm = { cId, teorico, realCash, dAbs, pAbs, nota, fecha ->
+                                viewModel.cuadrarCuenta(cId, teorico, realCash, dAbs, pAbs, nota, fecha)
                             },
                             onDirtyChange = { hasUnsavedChanges = it }
                         )
@@ -353,10 +370,21 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                     ActiveSheet.NUEVA_CUENTA -> {
                         NewAccountDialog(
                             duenos = uiState.duenos,
+                            cuentas = uiState.cuentas,
+                            presupuestos = uiState.presupuestos,
                             initialDuenoId = uiState.selectedDuenoFilterId,
                             onDismiss = { viewModel.closeSheet() },
-                            onSubmit = { nombre, tipo, moneda, saldo, dId ->
-                                viewModel.createCuenta(nombre, tipo, moneda, saldo, dId)
+                            onSubmit = { nombre, tipo, moneda, saldo, dId, acrDueno, acrCuenta, acrDestino ->
+                                viewModel.createCuenta(
+                                    nombre = nombre,
+                                    tipo = tipo,
+                                    moneda = moneda,
+                                    saldoInicial = saldo,
+                                    duenoId = dId,
+                                    acreedorDuenoId = acrDueno,
+                                    acreedorCuentaId = acrCuenta,
+                                    acreedorDestinoId = acrDestino
+                                )
                             },
                             onSubmitShared = { nombre, tipo, moneda, aportes, principalId ->
                                 viewModel.createCuentaCompartida(nombre, tipo, moneda, aportes, principalId)
@@ -369,9 +397,11 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             duenos = uiState.duenos,
                             cuentas = uiState.cuentas,
                             initialDuenoId = uiState.selectedDuenoFilterId,
+                            paridadUsdMxn = uiState.syncConfig?.paridadUsdMxn ?: 20.45,
+                            baseCurrency = uiState.syncConfig?.divisaBase ?: "MXN",
                             onDismiss = { viewModel.closeSheet() },
-                            onSubmit = { dId, nombre, icono, cOrig, monto ->
-                                viewModel.createDestino(dId, nombre, icono, cOrig, monto)
+                            onSubmit = { dId, nombre, icono, asignaciones, totalBase ->
+                                viewModel.createDestinoMultifuente(dId, nombre, icono, asignaciones, totalBase)
                             }
                         )
                     }
@@ -424,6 +454,9 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             onDismiss = { guardedDismiss { viewModel.openSheet(ActiveSheet.GASTOS_FIJOS_LISTA) } },
                             onSubmit = { nombre, monto, dia, cuentaId, duenoId, destinoId, catId, frecuenciaMeses ->
                                 viewModel.createGastoFijo(nombre, monto, dia, cuentaId, duenoId, destinoId, catId, frecuenciaMeses)
+                            },
+                            onCreateCategory = { nombre, tipo, icono, onCreated ->
+                                viewModel.createCategoriaInline(nombre, tipo, icono, onCreated)
                             },
                             onDirtyChange = { hasUnsavedChanges = it }
                         )

@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CallSplit
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
@@ -48,8 +49,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -87,6 +86,7 @@ fun RegisterIncomeSheet(
     duenos: List<DuenoResumen>,
     presupuestos: List<PresupuestoResumen>,
     categorias: List<CategoriaEntity>,
+    mesContable: String = getCurrentSystemMonth(),
     onDismiss: () -> Unit,
     onOpenNewBudget: () -> Unit,
     onSubmit: (
@@ -94,8 +94,10 @@ fun RegisterIncomeSheet(
         duenoId: Long,
         categoriaId: Long,
         descripcion: String,
-        asignaciones: List<Pair<Long, Double>>
+        asignaciones: List<Pair<Long, Double>>,
+        fecha: String
     ) -> Unit,
+    onCreateCategory: ((nombre: String, tipo: String, icono: String, onCreated: (Long) -> Unit) -> Unit)? = null,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
     var amountValue by remember { mutableStateOf(TextFieldValue("")) }
@@ -112,6 +114,9 @@ fun RegisterIncomeSheet(
     var selectedCategoriaId by remember {
         mutableStateOf(incomeCats.firstOrNull()?.id ?: 0L)
     }
+
+    var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
+    var showInlineNewCategory by remember { mutableStateOf(false) }
 
     var showCuentaMenu by remember { mutableStateOf(false) }
     var showDuenoMenu by remember { mutableStateOf(false) }
@@ -159,8 +164,7 @@ fun RegisterIncomeSheet(
     }
 
     val scrollState = rememberScrollState()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberDismissKeyboard()
 
     Column(
         modifier = Modifier
@@ -188,7 +192,10 @@ fun RegisterIncomeSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = {
+                    dismissKeyboard()
+                    onDismiss()
+                }) {
                     Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = TextSecondary)
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -290,10 +297,12 @@ fun RegisterIncomeSheet(
             label = { Text("Concepto", color = TextSecondary, fontSize = 11.sp) },
             placeholder = { Text("Ej. Nómina, Venta, Reembolso...", color = TextMuted) },
             leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null, tint = PrimaryLime) },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("income_concept_input"),
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboardController?.hide() }),
+            keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
             shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = CardCerulean,
@@ -318,7 +327,10 @@ fun RegisterIncomeSheet(
                     .clip(RoundedCornerShape(12.dp))
                     .background(CardCerulean)
                     .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
-                    .clickable { showDuenoMenu = true }
+                    .clickable {
+                        dismissKeyboard()
+                        showDuenoMenu = true
+                    }
                     .padding(10.dp)
                     .testTag("income_owner_selector")
             ) {
@@ -365,7 +377,10 @@ fun RegisterIncomeSheet(
                     .clip(RoundedCornerShape(12.dp))
                     .background(CardCerulean)
                     .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
-                    .clickable(enabled = ownerCuentas.isNotEmpty()) { showCuentaMenu = true }
+                    .clickable(enabled = ownerCuentas.isNotEmpty()) {
+                        dismissKeyboard()
+                        showCuentaMenu = true
+                    }
                     .padding(10.dp)
                     .testTag("income_account_selector")
             ) {
@@ -449,12 +464,13 @@ fun RegisterIncomeSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Presupuestos (toca para ajustar %)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("Apartados (toca para ajustar %)", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(ContainerHigh)
                             .clickable {
+                                dismissKeyboard()
                                 val nextUnused = ownerBudgets.firstOrNull { it.destino.id !in activeSplitPcts.keys }
                                 if (nextUnused != null && activeSplitPcts.isNotEmpty()) {
                                     // Rebalance evenly including the extra envelope
@@ -476,7 +492,7 @@ fun RegisterIncomeSheet(
 
                 if (ownerBudgets.isEmpty()) {
                     Text(
-                        "Este dueño aún no tiene presupuestos. Toca '+ Agregar' para crear un presupuesto antes de distribuir el ingreso.",
+                        "Este dueño aún no tiene apartados. Toca '+ Agregar' para crear un apartado antes de distribuir el ingreso.",
                         color = TextMuted,
                         fontSize = 11.sp
                     )
@@ -508,6 +524,7 @@ fun RegisterIncomeSheet(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(ContainerHigh)
                                 .clickable {
+                                    dismissKeyboard()
                                     // Adjust split by +10% if 2+ items
                                     if (activeSplitPcts.size >= 2) {
                                         val keys = activeSplitPcts.keys.toList()
@@ -541,7 +558,7 @@ fun RegisterIncomeSheet(
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Column {
                                     Text(asig.nombre, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                                    Text("Presupuesto Asignado", color = TextMuted, fontSize = 10.sp)
+                                    Text("Apartado Asignado", color = TextMuted, fontSize = 10.sp)
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -569,20 +586,74 @@ fun RegisterIncomeSheet(
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Categoría Origen
-        if (incomeCats.isNotEmpty()) {
+        // Categoría Origen & Fecha
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Text("ORIGEN DEL INGRESO", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-            Spacer(modifier = Modifier.height(6.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(incomeCats, key = { it.id }) { cat ->
-                    val isSelected = cat.id == selectedCategoriaId
+            AuraDatePickerChip(
+                selectedDate = selectedDate,
+                onDateSelected = { selectedDate = it },
+                testTag = "income_date_selector"
+            )
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("income_categories_row")
+        ) {
+            if (onCreateCategory != null) {
+                item {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(20.dp))
-                            .background(if (isSelected) PrimaryLime else CardCerulean)
-                            .clickable { selectedCategoriaId = cat.id }
+                            .background(CardCerulean)
+                            .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(20.dp))
+                            .clickable {
+                                dismissKeyboard()
+                                showInlineNewCategory = true
+                            }
                             .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("income_new_category_btn")
                     ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Nueva", color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+            items(incomeCats, key = { it.id }) { cat ->
+                val isSelected = cat.id == selectedCategoriaId
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(if (isSelected) PrimaryLime else CardCerulean)
+                        .border(
+                            1.dp,
+                            if (isSelected) PrimaryLime else Color.White.copy(alpha = 0.15f),
+                            RoundedCornerShape(20.dp)
+                        )
+                        .clickable {
+                            dismissKeyboard()
+                            selectedCategoriaId = cat.id
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag("income_category_chip_${cat.id}")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = getAuraIcon(cat.icono),
+                            contentDescription = null,
+                            tint = if (isSelected) OnPrimaryDark else SecondarySky,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             cat.nombre,
                             color = if (isSelected) OnPrimaryDark else TextPrimary,
@@ -592,14 +663,15 @@ fun RegisterIncomeSheet(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
         }
+        Spacer(modifier = Modifier.height(6.dp))
         }
 
         Spacer(modifier = Modifier.height(10.dp))
 
         Button(
             onClick = {
+                dismissKeyboard()
                 val targetCuentaId = selectedCuenta?.cuenta?.id ?: return@Button
                 val finalAsignaciones = asignaciones.map { Pair(it.destinoId, it.monto) }
                 if (finalAsignaciones.isNotEmpty()) {
@@ -608,7 +680,8 @@ fun RegisterIncomeSheet(
                         selectedDuenoId,
                         selectedCategoriaId,
                         concepto.ifBlank { "Ingreso registrado" },
-                        finalAsignaciones
+                        finalAsignaciones,
+                        selectedDate
                     )
                 }
             },
@@ -626,4 +699,16 @@ fun RegisterIncomeSheet(
             Text("Guardar Ingreso (${FormatCurrency(amount, currency)})", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
     }
+
+    InlineNewCategoryOverlay(
+        visible = showInlineNewCategory && onCreateCategory != null,
+        initialTipo = "INGRESO",
+        onDismiss = { showInlineNewCategory = false },
+        onCreateCategory = { nombreCat, tipoCat, iconoCat ->
+            onCreateCategory?.invoke(nombreCat, tipoCat, iconoCat) { newId ->
+                selectedCategoriaId = newId
+                showInlineNewCategory = false
+            }
+        }
+    )
 }

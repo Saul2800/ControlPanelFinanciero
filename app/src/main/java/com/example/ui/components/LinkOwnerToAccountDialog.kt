@@ -389,7 +389,7 @@ fun LinkOwnerToAccountDialog(
                     }
 
                     if (ownerBudgetsInSource.size > 1) {
-                        Text("PRESUPUESTO ORIGEN", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("APARTADO ORIGEN", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -402,7 +402,7 @@ fun LinkOwnerToAccountDialog(
                                 "Automático (General primero)"
                             } else {
                                 val b = ownerBudgetsInSource.find { it.first == selectedSourceDestinoId }
-                                "${b?.second ?: "Presupuesto"} (${FormatCurrency(b?.third ?: 0.0)})"
+                                "${b?.second ?: "Apartado"} (${FormatCurrency(b?.third ?: 0.0)})"
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

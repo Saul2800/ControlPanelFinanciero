@@ -328,6 +328,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun todayDateStr(): String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+
+    private fun resolveMesContableForFecha(fecha: String): String {
+        val trimmed = fecha.trim()
+        return if (trimmed.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) {
+            trimmed.substring(0, 7)
+        } else {
+            _uiState.value.mesContable
+        }
+    }
+
     fun registrarGasto(
         cuentaOrigenId: Long,
         duenoOrigenId: Long,
@@ -337,13 +348,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         descripcion: String,
         usarPrestamo: Boolean = false,
         duenoRespaldoId: Long? = null,
-        destinoRespaldoId: Long? = null
+        destinoRespaldoId: Long? = null,
+        fecha: String = todayDateStr()
     ) {
         viewModelScope.launch {
-            val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
             val res = repository.registrarGasto(
                 fecha = fecha,
-                mesContable = _uiState.value.mesContable,
+                mesContable = resolveMesContableForFecha(fecha),
                 cuentaOrigenId = cuentaOrigenId,
                 duenoOrigenId = duenoOrigenId,
                 destinoOrigenId = destinoOrigenId,
@@ -369,13 +380,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         duenoDestinoId: Long,
         categoriaId: Long,
         descripcion: String,
-        asignaciones: List<Pair<Long, Double>>
+        asignaciones: List<Pair<Long, Double>>,
+        fecha: String = todayDateStr()
     ) {
         viewModelScope.launch {
-            val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
             val res = repository.registrarIngresoDividido(
                 fecha = fecha,
-                mesContable = _uiState.value.mesContable,
+                mesContable = resolveMesContableForFecha(fecha),
                 cuentaDestinoId = cuentaDestinoId,
                 duenoDestinoId = duenoDestinoId,
                 categoriaId = categoriaId,
@@ -401,13 +412,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         montoOrigen: Double,
         montoDestino: Double,
         tipoCambio: Double = 1.0,
-        descripcion: String
+        descripcion: String,
+        fecha: String = todayDateStr()
     ) {
         viewModelScope.launch {
-            val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
             val res = repository.moverEntreCuentas(
                 fecha = fecha,
-                mesContable = _uiState.value.mesContable,
+                mesContable = resolveMesContableForFecha(fecha),
                 cuentaOrigenId = cuentaOrigenId,
                 cuentaDestinoId = cuentaDestinoId,
                 duenoId = duenoId,
@@ -434,13 +445,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         destinoOrigenId: Long,
         destinoDestinoId: Long,
         monto: Double,
-        descripcion: String
+        descripcion: String,
+        fecha: String = todayDateStr()
     ) {
         viewModelScope.launch {
-            val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
             val res = repository.reasignarPresupuesto(
                 fecha = fecha,
-                mesContable = _uiState.value.mesContable,
+                mesContable = resolveMesContableForFecha(fecha),
                 cuentaId = cuentaId,
                 duenoId = duenoId,
                 destinoOrigenId = destinoOrigenId,
@@ -453,7 +464,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 showToast("Reasignación completada")
                 triggerAutoSyncIfEnabled()
             }.onFailure { err ->
-                showToast(err.message ?: "No se pudo reasignar el presupuesto")
+                showToast(err.message ?: "No se pudo reasignar el apartado")
             }
         }
     }
@@ -464,17 +475,19 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         saldoFisicoReal: Double,
         duenoAbsorbeId: Long,
         destinoAbsorbeId: Long,
-        nota: String?
+        nota: String?,
+        fecha: String = todayDateStr()
     ) {
         viewModelScope.launch {
             val res = repository.cuadrarCuenta(
                 cuentaId = cuentaId,
-                mesContable = _uiState.value.mesContable,
+                mesContable = resolveMesContableForFecha(fecha),
                 saldoTeorico = saldoTeorico,
                 saldoFisicoReal = saldoFisicoReal,
                 duenoAbsorbeId = duenoAbsorbeId,
                 destinoAbsorbeId = destinoAbsorbeId,
-                nota = nota
+                nota = nota,
+                fecha = fecha
             )
             res.onSuccess {
                 closeSheet()
@@ -508,13 +521,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         cuentaDeudorId: Long? = null,
         destinoDeudorId: Long? = null,
         categoriaId: Long? = null,
-        descripcion: String = ""
+        descripcion: String = "",
+        fecha: String = todayDateStr()
     ) {
         viewModelScope.launch {
-            val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
             val res = repository.registrarPrestamoEntreDuenos(
                 fecha = fecha,
-                mesContable = _uiState.value.mesContable,
+                mesContable = resolveMesContableForFecha(fecha),
                 duenoAcreedorId = duenoAcreedorId,
                 cuentaAcreedorId = cuentaAcreedorId,
                 destinoAcreedorId = destinoAcreedorId,
@@ -544,13 +557,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         cuentaDestinoId: Long,
         destinoDestinoId: Long,
         montoSalida: Double,
-        descripcion: String = ""
+        descripcion: String = "",
+        fecha: String = todayDateStr()
     ) {
         viewModelScope.launch {
-            val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
             val res = repository.abonarDeudaCruzada(
                 fecha = fecha,
-                mesContable = _uiState.value.mesContable,
+                mesContable = resolveMesContableForFecha(fecha),
                 duenoDeudorId = duenoDeudorId,
                 cuentaOrigenId = cuentaOrigenId,
                 destinoOrigenId = destinoOrigenId,
@@ -574,15 +587,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         duenoDeudorId: Long,
         duenoAcreedorId: Long,
         monto: Double,
-        descripcion: String = "Condonación y compensación por acuerdo"
+        descripcion: String = "Condonación y compensación por acuerdo",
+        fecha: String = todayDateStr()
     ) {
         viewModelScope.launch {
             val res = repository.condonarDeudaCruzada(
                 duenoDeudorId = duenoDeudorId,
                 duenoAcreedorId = duenoAcreedorId,
                 monto = monto,
-                mesContable = _uiState.value.mesContable,
-                descripcion = descripcion
+                mesContable = resolveMesContableForFecha(fecha),
+                descripcion = descripcion,
+                fecha = fecha
             )
             res.onSuccess {
                 closeSheet()
@@ -889,12 +904,36 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun createCuenta(nombre: String, tipo: String, moneda: String, saldoInicial: Double, duenoId: Long) {
+    fun createCuenta(
+        nombre: String,
+        tipo: String,
+        moneda: String,
+        saldoInicial: Double,
+        duenoId: Long,
+        acreedorDuenoId: Long? = null,
+        acreedorCuentaId: Long? = null,
+        acreedorDestinoId: Long? = null
+    ) {
         viewModelScope.launch {
-            val res = repository.insertCuenta(nombre, tipo, moneda, saldoInicial, duenoId, _uiState.value.mesContable)
+            val res = repository.insertCuenta(
+                nombre = nombre,
+                tipo = tipo,
+                moneda = moneda,
+                saldoInicial = saldoInicial,
+                duenoId = duenoId,
+                mesContable = _uiState.value.mesContable,
+                acreedorDuenoId = acreedorDuenoId,
+                acreedorCuentaId = acreedorCuentaId,
+                acreedorDestinoId = acreedorDestinoId
+            )
             res.onSuccess {
                 closeSheet()
-                showToast("Cuenta '$nombre' creada")
+                val msg = if (saldoInicial < 0.0) {
+                    "Cuenta '$nombre' creada con deuda registrada en Mover / Préstamo"
+                } else {
+                    "Cuenta '$nombre' creada"
+                }
+                showToast(msg)
                 triggerAutoSyncIfEnabled()
             }.onFailure { err ->
                 showToast(err.message ?: "No se pudo crear la cuenta")
@@ -1007,10 +1046,37 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.insertDestino(duenoId, nombre, icono, cuentaOrigenId, montoApartar, _uiState.value.mesContable)
             res.onSuccess {
                 closeSheet()
-                showToast("Presupuesto '$nombre' creado")
+                showToast("Apartado '$nombre' creado")
                 triggerAutoSyncIfEnabled()
             }.onFailure { err ->
-                showToast(err.message ?: "No se pudo crear el presupuesto")
+                showToast(err.message ?: "No se pudo crear el apartado")
+            }
+        }
+    }
+
+    fun createDestinoMultifuente(
+        duenoId: Long,
+        nombre: String,
+        icono: String,
+        asignacionesPorCuenta: List<Pair<Long, Double>>,
+        montoTotalEsperadoBase: Double?
+    ) {
+        viewModelScope.launch {
+            val res = repository.insertDestinoMultifuente(
+                duenoId = duenoId,
+                nombre = nombre,
+                icono = icono,
+                asignacionesPorCuenta = asignacionesPorCuenta,
+                mesContable = _uiState.value.mesContable,
+                montoTotalEsperadoBase = montoTotalEsperadoBase
+            )
+            res.onSuccess {
+                closeSheet()
+                val sourceMsg = if (asignacionesPorCuenta.size > 1) " desde ${asignacionesPorCuenta.size} cuentas" else ""
+                showToast("Apartado '$nombre' creado$sourceMsg")
+                triggerAutoSyncIfEnabled()
+            }.onFailure { err ->
+                showToast(err.message ?: "No se pudo crear el apartado")
             }
         }
     }
@@ -1020,10 +1086,10 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val res = repository.updateDestino(destinoId, nombre, icono, _uiState.value.mesContable)
             res.onSuccess {
                 openSheet(ActiveSheet.PRESUPUESTO_DETALLE, presupuestoId = destinoId)
-                showToast("Presupuesto actualizado")
+                showToast("Apartado actualizado")
                 triggerAutoSyncIfEnabled()
             }.onFailure { err ->
-                showToast(err.message ?: "No se pudo actualizar el presupuesto")
+                showToast(err.message ?: "No se pudo actualizar el apartado")
             }
         }
     }
@@ -1050,24 +1116,46 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 closeSheet()
                 val msg = when (mode) {
-                    DeleteResolutionMode.TRANSFER -> "Presupuesto eliminado y saldo traspasado"
-                    DeleteResolutionMode.WRITE_OFF -> "Presupuesto eliminado con baja definitiva"
-                    DeleteResolutionMode.ONLY_IF_EMPTY -> "Presupuesto eliminado"
+                    DeleteResolutionMode.TRANSFER -> "Apartado eliminado y saldo traspasado"
+                    DeleteResolutionMode.WRITE_OFF -> "Apartado eliminado con baja definitiva"
+                    DeleteResolutionMode.ONLY_IF_EMPTY -> "Apartado eliminado"
                 }
                 showToast(msg)
                 triggerAutoSyncIfEnabled()
             }.onFailure { err ->
-                showToast(err.message ?: "No se pudo eliminar el presupuesto")
+                showToast(err.message ?: "No se pudo eliminar el apartado")
             }
         }
     }
 
     fun createCategoria(nombre: String, tipo: String, icono: String) {
         viewModelScope.launch {
-            repository.insertCategoria(nombre, tipo, icono)
-            closeSheet()
-            showToast("Categoría '$nombre' creada")
-            triggerAutoSyncIfEnabled()
+            val res = repository.insertCategoriaSafe(nombre, tipo, icono)
+            res.onSuccess {
+                closeSheet()
+                showToast("Categoría '${nombre.trim()}' creada")
+                triggerAutoSyncIfEnabled()
+            }.onFailure { err ->
+                showToast(err.message ?: "No se pudo crear la categoría")
+            }
+        }
+    }
+
+    fun createCategoriaInline(
+        nombre: String,
+        tipo: String,
+        icono: String,
+        onCreated: (Long) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val res = repository.insertCategoriaSafe(nombre, tipo, icono)
+            res.onSuccess { newId ->
+                showToast("Categoría '${nombre.trim()}' creada")
+                triggerAutoSyncIfEnabled()
+                onCreated(newId)
+            }.onFailure { err ->
+                showToast(err.message ?: "No se pudo crear la categoría")
+            }
         }
     }
 

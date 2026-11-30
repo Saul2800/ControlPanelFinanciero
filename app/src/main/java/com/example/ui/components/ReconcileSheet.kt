@@ -23,7 +23,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.FactCheck
@@ -48,8 +47,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -74,8 +71,6 @@ import com.example.ui.theme.SecondarySky
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 
 @Composable
@@ -83,6 +78,7 @@ fun ReconcileSheet(
     cuentas: List<CuentaResumen>,
     duenos: List<DuenoResumen>,
     presupuestos: List<PresupuestoResumen>,
+    mesContable: String = getCurrentSystemMonth(),
     onDismiss: () -> Unit,
     onConfirm: (
         cuentaId: Long,
@@ -90,7 +86,8 @@ fun ReconcileSheet(
         saldoFisicoReal: Double,
         duenoAbsorbeId: Long,
         destinoAbsorbeId: Long,
-        nota: String?
+        nota: String?,
+        fecha: String
     ) -> Unit,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
@@ -117,6 +114,7 @@ fun ReconcileSheet(
     }
     var nota by remember { mutableStateOf("") }
 
+    var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
     var showCuentaMenu by remember { mutableStateOf(false) }
     var showDuenoMenu by remember { mutableStateOf(false) }
     var showDestinoMenu by remember { mutableStateOf(false) }
@@ -131,8 +129,7 @@ fun ReconcileSheet(
     }
 
     val scrollState = rememberScrollState()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberDismissKeyboard()
 
     Column(
         modifier = Modifier
@@ -160,7 +157,10 @@ fun ReconcileSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("Cuadrar Cuentas", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            IconButton(onClick = onDismiss) {
+            IconButton(onClick = {
+                dismissKeyboard()
+                onDismiss()
+            }) {
                 Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = TextSecondary)
             }
         }
@@ -171,7 +171,7 @@ fun ReconcileSheet(
             EmptyStateCard(
                 icon = Icons.Default.FactCheck,
                 title = "Sin cuentas para auditar",
-                subtitle = "Crea al menos 1 Dueño, 1 Cuenta y 1 Presupuesto para realizar un arqueo físico.",
+                subtitle = "Crea al menos 1 Dueño, 1 Cuenta y 1 Apartado para realizar un arqueo físico.",
                 actionLabel = "Entendido",
                 onAction = onDismiss
             )
@@ -201,7 +201,10 @@ fun ReconcileSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(ContainerHigh)
-                        .clickable { showCuentaMenu = true }
+                        .clickable {
+                            dismissKeyboard()
+                            showCuentaMenu = true
+                        }
                         .padding(10.dp)
                         .testTag("reconcile_account_selector"),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -362,7 +365,10 @@ fun ReconcileSheet(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(ContainerHigh)
-                        .clickable(enabled = cuentaDuenos.isNotEmpty()) { showDuenoMenu = true }
+                        .clickable(enabled = cuentaDuenos.isNotEmpty()) {
+                            dismissKeyboard()
+                            showDuenoMenu = true
+                        }
                         .padding(10.dp)
                         .testTag("reconcile_owner_selector")
                 ) {
@@ -398,13 +404,16 @@ fun ReconcileSheet(
                 }
 
                 // Presupuesto asignado al ajuste (estricto del dueño que absorbe)
-                Text("PRESUPUESTO AL QUE SE REGISTRARÁ EL AJUSTE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("APARTADO AL QUE SE REGISTRARÁ EL AJUSTE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
                         .background(ContainerHigh)
-                        .clickable(enabled = duenoPresupuestos.isNotEmpty()) { showDestinoMenu = true }
+                        .clickable(enabled = duenoPresupuestos.isNotEmpty()) {
+                            dismissKeyboard()
+                            showDestinoMenu = true
+                        }
                         .padding(10.dp)
                         .testTag("reconcile_budget_selector")
                 ) {
@@ -413,7 +422,7 @@ fun ReconcileSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val pName = selectedDestinoObj?.destino?.nombre ?: "Sin presupuestos para este dueño"
+                        val pName = selectedDestinoObj?.destino?.nombre ?: "Sin apartados para este dueño"
                         Text(
                             pName,
                             color = if (selectedDestinoObj != null) TextPrimary else DebtAlertRed,
@@ -463,19 +472,11 @@ fun ReconcileSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("CONTEXTO DEL ARQUEO", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    val todayStr = SimpleDateFormat("dd MMM", Locale("es", "MX")).format(Date())
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(ContainerHigh)
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.CalendarToday, contentDescription = null, tint = SecondarySky, modifier = Modifier.size(11.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Hoy, $todayStr", color = TextSecondary, fontSize = 10.sp)
-                        }
-                    }
+                    AuraDatePickerChip(
+                        selectedDate = selectedDate,
+                        onDateSelected = { selectedDate = it },
+                        testTag = "reconcile_date_selector"
+                    )
                 }
 
                 OutlinedTextField(
@@ -486,7 +487,7 @@ fun ReconcileSheet(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboardController?.hide() }),
+                    keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
                     shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = ContainerHigh,
@@ -507,6 +508,7 @@ fun ReconcileSheet(
 
         Button(
             onClick = {
+                dismissKeyboard()
                 val targetCuentaId = cuenta?.cuenta?.id ?: return@Button
                 val targetDestinoId = selectedDestinoObj?.destino?.id ?: return@Button
                 onConfirm(
@@ -515,7 +517,8 @@ fun ReconcileSheet(
                     realCash,
                     selectedDuenoId,
                     targetDestinoId,
-                    nota.ifBlank { null }
+                    nota.ifBlank { null },
+                    selectedDate
                 )
             },
             enabled = cuenta != null && cuenta.cuenta.habilitada && realCashValue.text.isNotBlank() && selectedDestinoObj != null,

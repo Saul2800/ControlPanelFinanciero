@@ -24,8 +24,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CurrencyExchange
 import androidx.compose.material.icons.filled.EditNote
@@ -57,8 +57,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
@@ -97,6 +95,7 @@ fun LoanAndDebtSection(
     deudasCruzadas: List<DeudaRelacionDetalle>,
     paridadUsdMxn: Double,
     baseCurrency: String,
+    mesContable: String = getCurrentSystemMonth(),
     initialLoanMode: Int,
     selectedDebtPair: Pair<Long, Long>?,
     onDismiss: () -> Unit,
@@ -110,7 +109,8 @@ fun LoanAndDebtSection(
         cuentaDeudorId: Long?,
         destinoDeudorId: Long?,
         categoriaId: Long?,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
     onAbonarDeuda: (
         duenoDeudorId: Long,
@@ -120,14 +120,17 @@ fun LoanAndDebtSection(
         cuentaDestinoId: Long,
         destinoDestinoId: Long,
         montoSalida: Double,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
     onCondonarDeuda: (
         duenoDeudorId: Long,
         duenoAcreedorId: Long,
         monto: Double,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
+    onCreateCategory: ((nombre: String, tipo: String, icono: String, onCreated: (Long) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
@@ -135,13 +138,19 @@ fun LoanAndDebtSection(
         duenos.filter { !it.dueno.esFondoAhorro }.ifEmpty { duenos }
     }
 
+    val dismissKeyboard = rememberDismissKeyboard()
+
     Column(modifier = modifier.fillMaxWidth()) {
-        if (regularDuenos.size < 2 || cuentas.isEmpty() || presupuestos.isEmpty()) {
+        val canUseLoanSection = regularDuenos.isNotEmpty() &&
+            cuentas.isNotEmpty() &&
+            presupuestos.isNotEmpty() &&
+            (regularDuenos.size >= 2 || cuentas.size >= 2 || deudasCruzadas.isNotEmpty())
+        if (!canUseLoanSection) {
             LaunchedEffect(Unit) { onDirtyChange(false) }
             EmptyStateCard(
                 icon = Icons.Default.SwapHoriz,
-                title = "Se requieren al menos 2 dueños",
-                subtitle = "Para prestar o administrar deudas entre dueños necesitas al menos dos dueños con cuentas y presupuestos.",
+                title = "Se requieren más cuentas o dueños",
+                subtitle = "Para prestar o administrar deudas necesitas al menos 2 dueños o 2 cuentas propias con apartados.",
                 actionLabel = "Entendido",
                 onAction = onDismiss
             )
@@ -170,7 +179,10 @@ fun LoanAndDebtSection(
                     .heightIn(min = 42.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (borrowActive) SecondarySky else Color.Transparent)
-                    .clickable { loanMode = 0 }
+                    .clickable {
+                        dismissKeyboard()
+                        loanMode = 0
+                    }
                     .padding(horizontal = 10.dp, vertical = 8.dp)
                     .testTag("loan_mode_borrow_tab"),
                 contentAlignment = Alignment.Center
@@ -190,7 +202,10 @@ fun LoanAndDebtSection(
                     .heightIn(min = 42.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (repayActive) PrimaryLime else Color.Transparent)
-                    .clickable { loanMode = 1 }
+                    .clickable {
+                        dismissKeyboard()
+                        loanMode = 1
+                    }
                     .padding(horizontal = 10.dp, vertical = 8.dp)
                     .testTag("loan_mode_repay_tab"),
                 contentAlignment = Alignment.Center
@@ -231,7 +246,9 @@ fun LoanAndDebtSection(
                 categorias = categorias,
                 saldos4D = saldos4D,
                 paridadUsdMxn = paridadUsdMxn,
+                mesContable = mesContable,
                 onRegistrarPrestamo = onRegistrarPrestamo,
+                onCreateCategory = onCreateCategory,
                 modifier = Modifier.weight(1f, fill = false),
                 onDirtyChange = onDirtyChange
             )
@@ -243,6 +260,7 @@ fun LoanAndDebtSection(
                 deudasCruzadas = deudasCruzadas,
                 paridadUsdMxn = paridadUsdMxn,
                 baseCurrency = baseCurrency,
+                mesContable = mesContable,
                 selectedDebtPair = selectedDebtPair,
                 onSwitchToBorrow = { loanMode = 0 },
                 onAbonarDeuda = onAbonarDeuda,
@@ -300,6 +318,7 @@ private fun BorrowMoneyContent(
     categorias: List<CategoriaEntity>,
     saldos4D: List<Saldo4D>,
     paridadUsdMxn: Double,
+    mesContable: String,
     onRegistrarPrestamo: (
         duenoAcreedorId: Long,
         cuentaAcreedorId: Long,
@@ -310,8 +329,10 @@ private fun BorrowMoneyContent(
         cuentaDeudorId: Long?,
         destinoDeudorId: Long?,
         categoriaId: Long?,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
+    onCreateCategory: ((nombre: String, tipo: String, icono: String, onCreated: (Long) -> Unit) -> Unit)? = null,
     modifier: Modifier = Modifier,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
@@ -332,6 +353,8 @@ private fun BorrowMoneyContent(
         var amountValue by remember { mutableStateOf(TextFieldValue("")) }
         var nota by remember { mutableStateOf("") }
         var gastoDirecto by remember { mutableStateOf(false) }
+        var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
+        var showInlineNewCategory by remember { mutableStateOf(false) }
 
     val defaultAcreedor = remember(regularDuenos, enabledCuentas, presupuestos) {
         regularDuenos.firstOrNull { d ->
@@ -346,6 +369,13 @@ private fun BorrowMoneyContent(
         )
     }
 
+    val isSameOwner = acreedorId == deudorId
+    androidx.compose.runtime.LaunchedEffect(isSameOwner) {
+        if (isSameOwner) {
+            gastoDirecto = false
+        }
+    }
+
     val acreedorSlotInit = remember(acreedorId, saldos4D, enabledCuentas, presupuestos) {
         pickBestSlotForOwner(acreedorId, enabledCuentas, presupuestos, saldos4D)
     }
@@ -356,13 +386,22 @@ private fun BorrowMoneyContent(
         mutableStateOf(acreedorSlotInit?.second ?: 0L)
     }
 
-    val deudorSlotInit = remember(deudorId, saldos4D, enabledCuentas, presupuestos) {
-        pickBestSlotForOwner(deudorId, enabledCuentas, presupuestos, saldos4D)
+    val deudorSlotInit = remember(deudorId, acreedorId, cuentaAcreedorId, saldos4D, enabledCuentas, presupuestos) {
+        val ownerAccounts = enabledCuentas.filter { it.belongsToOwner(deudorId) }
+        val ownerBudgets = presupuestos.filter { it.destino.duenoId == deudorId }
+        if (acreedorId == deudorId && ownerAccounts.size >= 2 && ownerBudgets.isNotEmpty()) {
+            val diffAccounts = ownerAccounts.filter { it.cuenta.id != cuentaAcreedorId }
+            val negAcc = diffAccounts.firstOrNull { it.saldoFisico < 0.0 } ?: diffAccounts.firstOrNull()
+            if (negAcc != null) negAcc.cuenta.id to ownerBudgets.first().destino.id
+            else pickBestSlotForOwner(deudorId, enabledCuentas, presupuestos, saldos4D)
+        } else {
+            pickBestSlotForOwner(deudorId, enabledCuentas, presupuestos, saldos4D)
+        }
     }
-    var cuentaDeudorId by remember(deudorId, deudorSlotInit) {
+    var cuentaDeudorId by remember(deudorId, acreedorId, deudorSlotInit) {
         mutableStateOf(deudorSlotInit?.first ?: 0L)
     }
-    var destinoDeudorId by remember(deudorId, deudorSlotInit) {
+    var destinoDeudorId by remember(deudorId, acreedorId, deudorSlotInit) {
         mutableStateOf(deudorSlotInit?.second ?: 0L)
     }
 
@@ -388,7 +427,12 @@ private fun BorrowMoneyContent(
     val deudorPresupuestos = presupuestos.filter { it.destino.duenoId == deudorId }
 
     val cOrig = enabledAcreedorCuentas.find { it.cuenta.id == cuentaAcreedorId } ?: enabledAcreedorCuentas.firstOrNull()
-    val cDest = enabledDeudorCuentas.find { it.cuenta.id == cuentaDeudorId } ?: enabledDeudorCuentas.firstOrNull()
+    val candidateDestAccounts = if (isSameOwner && cOrig != null) {
+        enabledDeudorCuentas.filter { it.cuenta.id != cOrig.cuenta.id }
+    } else {
+        enabledDeudorCuentas
+    }
+    val cDest = candidateDestAccounts.find { it.cuenta.id == cuentaDeudorId } ?: candidateDestAccounts.firstOrNull()
     val pOrig = acreedorPresupuestos.find { it.destino.id == destinoAcreedorId } ?: acreedorPresupuestos.firstOrNull()
     val pDest = deudorPresupuestos.find { it.destino.id == destinoDeudorId } ?: deudorPresupuestos.firstOrNull()
 
@@ -410,8 +454,7 @@ private fun BorrowMoneyContent(
     }
     val convertedDestAmount = amount * rate
     val scrollState = rememberScrollState()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberDismissKeyboard()
 
     Column(
         modifier = Modifier
@@ -487,7 +530,10 @@ private fun BorrowMoneyContent(
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CardCerulean)
-                .clickable { showMenuAcreedor = true }
+                .clickable {
+                    dismissKeyboard()
+                    showMenuAcreedor = true
+                }
                 .padding(10.dp)
                 .testTag("loan_acreedor_selector")
         ) {
@@ -502,9 +548,6 @@ private fun BorrowMoneyContent(
                         text = { Text(d.dueno.nombre, color = TextPrimary) },
                         onClick = {
                             acreedorId = d.dueno.id
-                            if (deudorId == d.dueno.id) {
-                                deudorId = regularDuenos.firstOrNull { it.dueno.id != d.dueno.id }?.dueno?.id ?: deudorId
-                            }
                             showMenuAcreedor = false
                         }
                     )
@@ -517,19 +560,30 @@ private fun BorrowMoneyContent(
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CardCerulean)
-                .clickable { showMenuDeudor = true }
+                .clickable {
+                    dismissKeyboard()
+                    showMenuDeudor = true
+                }
                 .padding(10.dp)
                 .testTag("loan_deudor_selector")
         ) {
             val dObj = regularDuenos.find { it.dueno.id == deudorId } ?: regularDuenos.last()
             Column {
                 Text("RECIBE (DEUDOR)", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text(dObj.dueno.nombre, color = SecondarySky, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    if (isSameOwner) "${dObj.dueno.nombre} (Mismo)" else dObj.dueno.nombre,
+                    color = SecondarySky,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             DropdownMenu(expanded = showMenuDeudor, onDismissRequest = { showMenuDeudor = false }, modifier = Modifier.background(ContainerHigh)) {
-                regularDuenos.filter { it.dueno.id != acreedorId }.forEach { d ->
+                regularDuenos.forEach { d ->
+                    val label = if (d.dueno.id == acreedorId) "${d.dueno.nombre} (Mismo dueño • entre cuentas)" else d.dueno.nombre
                     DropdownMenuItem(
-                        text = { Text(d.dueno.nombre, color = TextPrimary) },
+                        text = { Text(label, color = TextPrimary) },
                         onClick = {
                             deudorId = d.dueno.id
                             showMenuDeudor = false
@@ -553,36 +607,44 @@ private fun BorrowMoneyContent(
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (!gastoDirecto) PrimaryLime.copy(alpha = 0.18f) else CardCerulean)
                 .border(1.dp, if (!gastoDirecto) PrimaryLime else Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
-                .clickable { gastoDirecto = false }
+                .clickable {
+                    dismissKeyboard()
+                    gastoDirecto = false
+                }
                 .padding(horizontal = 10.dp, vertical = 8.dp)
                 .testTag("loan_mode_account"),
             contentAlignment = Alignment.Center
         ) {
             Text(
-                "Pasar a cuenta / presupuesto",
+                if (isSameOwner) "Traspasar a otra cuenta propia" else "Pasar a cuenta / apartado",
                 color = if (!gastoDirecto) PrimaryLime else TextSecondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold
             )
         }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .heightIn(min = 44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (gastoDirecto) SecondarySky.copy(alpha = 0.18f) else CardCerulean)
-                .border(1.dp, if (gastoDirecto) SecondarySky else Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
-                .clickable { gastoDirecto = true }
-                .padding(horizontal = 10.dp, vertical = 8.dp)
-                .testTag("loan_mode_direct"),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                "Lo gasté directo",
-                color = if (gastoDirecto) SecondarySky else TextSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
-            )
+        if (!isSameOwner) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (gastoDirecto) SecondarySky.copy(alpha = 0.18f) else CardCerulean)
+                    .border(1.dp, if (gastoDirecto) SecondarySky else Color.White.copy(alpha = 0.1f), RoundedCornerShape(12.dp))
+                    .clickable {
+                        dismissKeyboard()
+                        gastoDirecto = true
+                    }
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .testTag("loan_mode_direct"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "Lo gasté directo",
+                    color = if (gastoDirecto) SecondarySky else TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
     }
 
@@ -595,7 +657,10 @@ private fun BorrowMoneyContent(
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CardCerulean)
-                .clickable(enabled = acreedorCuentas.isNotEmpty()) { showMenuCuentaOrig = true }
+                .clickable(enabled = acreedorCuentas.isNotEmpty()) {
+                    dismissKeyboard()
+                    showMenuCuentaOrig = true
+                }
                 .padding(10.dp)
                 .testTag("loan_orig_account_selector")
         ) {
@@ -646,14 +711,17 @@ private fun BorrowMoneyContent(
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CardCerulean)
-                .clickable(enabled = acreedorPresupuestos.isNotEmpty()) { showMenuPresOrig = true }
+                .clickable(enabled = acreedorPresupuestos.isNotEmpty()) {
+                    dismissKeyboard()
+                    showMenuPresOrig = true
+                }
                 .padding(10.dp)
                 .testTag("loan_orig_budget_selector")
         ) {
             Column {
-                Text("PRESUPUESTO ORIGEN", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("APARTADO ORIGEN", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    pOrig?.destino?.nombre ?: "Sin presupuestos",
+                    pOrig?.destino?.nombre ?: "Sin apartados",
                     color = if (pOrig != null) TextPrimary else DebtAlertRed,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -687,7 +755,10 @@ private fun BorrowMoneyContent(
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
                     .background(CardCerulean)
-                    .clickable(enabled = deudorCuentas.isNotEmpty()) { showMenuCuentaDest = true }
+                    .clickable(enabled = deudorCuentas.isNotEmpty()) {
+                        dismissKeyboard()
+                        showMenuCuentaDest = true
+                    }
                     .padding(10.dp)
                     .testTag("loan_dest_account_selector")
             ) {
@@ -709,13 +780,18 @@ private fun BorrowMoneyContent(
                 }
                 DropdownMenu(expanded = showMenuCuentaDest, onDismissRequest = { showMenuCuentaDest = false }, modifier = Modifier.background(ContainerHigh)) {
                     deudorCuentas.forEach { c ->
-                        val isEnabled = c.cuenta.habilitada
+                        val isSameAccount = isSameOwner && c.cuenta.id == cOrig?.cuenta?.id
+                        val isEnabled = c.cuenta.habilitada && !isSameAccount
                         DropdownMenuItem(
                             enabled = isEnabled,
                             text = {
                                 Text(
-                                    if (isEnabled) "${c.cuenta.nombre} (${c.cuenta.moneda})"
-                                    else "${c.cuenta.nombre} (${c.cuenta.moneda}) • Desactivada",
+                                    when {
+                                        !c.cuenta.habilitada -> "${c.cuenta.nombre} (${c.cuenta.moneda}) • Desactivada"
+                                        isSameAccount -> "${c.cuenta.nombre} (${c.cuenta.moneda}) • Cuenta origen"
+                                        c.saldoFisico < 0.0 -> "${c.cuenta.nombre} (${maskedCurrency(c.saldoFisico)} ${c.cuenta.moneda})"
+                                        else -> "${c.cuenta.nombre} (${c.cuenta.moneda})"
+                                    },
                                     color = if (isEnabled) TextPrimary else TextMuted
                                 )
                             },
@@ -733,14 +809,17 @@ private fun BorrowMoneyContent(
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
                     .background(CardCerulean)
-                    .clickable(enabled = deudorPresupuestos.isNotEmpty()) { showMenuPresDest = true }
+                    .clickable(enabled = deudorPresupuestos.isNotEmpty()) {
+                        dismissKeyboard()
+                        showMenuPresDest = true
+                    }
                     .padding(10.dp)
                     .testTag("loan_dest_budget_selector")
             ) {
                 Column {
-                    Text("PRESUPUESTO DESTINO", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Text("APARTADO DESTINO", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        pDest?.destino?.nombre ?: "Sin presupuestos",
+                        pDest?.destino?.nombre ?: "Sin apartados",
                         color = if (pDest != null) TextPrimary else DebtAlertRed,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
@@ -767,7 +846,11 @@ private fun BorrowMoneyContent(
             Spacer(modifier = Modifier.height(6.dp))
             val deudorName = regularDuenos.find { it.dueno.id == deudorId }?.dueno?.nombre ?: "Este dueño"
             Text(
-                text = "$deudorName aún no tiene cuentas o presupuestos. Usa 'Lo gasté directo' o créale una cuenta primero.",
+                text = if (isSameOwner) {
+                    "$deudorName necesita al menos otra cuenta activa distinta para recibir el traspaso."
+                } else {
+                    "$deudorName aún no tiene cuentas o apartados. Usa 'Lo gasté directo' o créale una cuenta primero."
+                },
                 color = DebtAlertRed,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
@@ -780,36 +863,72 @@ private fun BorrowMoneyContent(
         }
     } else {
         // Categoría del gasto directo
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(CardCerulean)
-                .clickable { showMenuCat = true }
-                .padding(12.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val catObj = expenseCats.find { it.id == selectedCatId } ?: expenseCats.firstOrNull()
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(CardCerulean)
+                    .clickable {
+                        dismissKeyboard()
+                        showMenuCat = true
+                    }
+                    .padding(12.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Category, contentDescription = null, tint = SecondarySky, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Categoría del gasto: ${catObj?.nombre ?: "General"}", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                val catObj = expenseCats.find { it.id == selectedCatId } ?: expenseCats.firstOrNull()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(getAuraIcon(catObj?.icono ?: "tag"), contentDescription = null, tint = SecondarySky, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Categoría: ${catObj?.nombre ?: "General"}", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text("▾", color = TextSecondary)
                 }
-                Text("▾", color = TextSecondary)
+                DropdownMenu(expanded = showMenuCat, onDismissRequest = { showMenuCat = false }, modifier = Modifier.background(ContainerHigh)) {
+                    expenseCats.forEach { cat ->
+                        DropdownMenuItem(
+                            text = {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(getAuraIcon(cat.icono), contentDescription = null, tint = SecondarySky, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(cat.nombre, color = TextPrimary)
+                                }
+                            },
+                            onClick = {
+                                selectedCatId = cat.id
+                                showMenuCat = false
+                            }
+                        )
+                    }
+                }
             }
-            DropdownMenu(expanded = showMenuCat, onDismissRequest = { showMenuCat = false }, modifier = Modifier.background(ContainerHigh)) {
-                expenseCats.forEach { cat ->
-                    DropdownMenuItem(
-                        text = { Text(cat.nombre, color = TextPrimary) },
-                        onClick = {
-                            selectedCatId = cat.id
-                            showMenuCat = false
+
+            if (onCreateCategory != null) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ContainerHigh)
+                        .border(1.dp, PrimaryLime.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                        .clickable {
+                            dismissKeyboard()
+                            showInlineNewCategory = true
                         }
-                    )
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
+                        .testTag("loan_new_category_btn")
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Add, contentDescription = "Nueva categoría", tint = PrimaryLime, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Nueva", color = PrimaryLime, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -819,7 +938,7 @@ private fun BorrowMoneyContent(
         Spacer(modifier = Modifier.height(6.dp))
         val acreedorName = regularDuenos.find { it.dueno.id == acreedorId }?.dueno?.nombre ?: "El acreedor"
         Text(
-            text = "$acreedorName necesita al menos 1 cuenta activa y 1 presupuesto para prestar dinero.",
+            text = "$acreedorName necesita al menos 1 cuenta activa y 1 apartado para prestar dinero.",
             color = DebtAlertRed,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
@@ -827,6 +946,21 @@ private fun BorrowMoneyContent(
     }
 
     Spacer(modifier = Modifier.height(10.dp))
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("FECHA DEL PRÉSTAMO", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        AuraDatePickerChip(
+            selectedDate = selectedDate,
+            onDateSelected = { selectedDate = it },
+            testTag = "loan_date_selector"
+        )
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
 
     OutlinedTextField(
         value = nota,
@@ -837,7 +971,7 @@ private fun BorrowMoneyContent(
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboardController?.hide() }),
+        keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
         shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = CardCerulean,
@@ -855,10 +989,11 @@ private fun BorrowMoneyContent(
     Spacer(modifier = Modifier.height(10.dp))
 
     val hasValidOrigin = cOrig != null && pOrig != null
-    val hasValidDest = gastoDirecto || (cDest != null && pDest != null)
-    val canSubmit = amount > 0.0 && acreedorId != deudorId && hasValidOrigin && hasValidDest && slotDispAcreedor >= amount - 0.009
+    val hasValidDest = gastoDirecto || (cDest != null && pDest != null && (!isSameOwner || cDest.cuenta.id != cOrig?.cuenta?.id))
+    val canSubmit = amount > 0.0 && hasValidOrigin && hasValidDest && slotDispAcreedor >= amount - 0.009
     Button(
         onClick = {
+            dismissKeyboard()
             val origAccount = cOrig ?: return@Button
             val origBudget = pOrig ?: return@Button
             onRegistrarPrestamo(
@@ -871,7 +1006,8 @@ private fun BorrowMoneyContent(
                 if (gastoDirecto) null else cDest?.cuenta?.id,
                 if (gastoDirecto) null else pDest?.destino?.id,
                 if (gastoDirecto) selectedCatId.takeIf { it > 0L } else null,
-                nota
+                nota,
+                selectedDate
             )
         },
         enabled = canSubmit,
@@ -884,6 +1020,18 @@ private fun BorrowMoneyContent(
     ) {
         Text("Registrar Préstamo (${FormatCurrency(amount, activeCurrency)})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
     }
+
+    InlineNewCategoryOverlay(
+        visible = showInlineNewCategory && onCreateCategory != null,
+        initialTipo = "GASTO",
+        onDismiss = { showInlineNewCategory = false },
+        onCreateCategory = { nombreCat, tipoCat, iconoCat ->
+            onCreateCategory?.invoke(nombreCat, tipoCat, iconoCat) { newId ->
+                selectedCatId = newId
+                showInlineNewCategory = false
+            }
+        }
+    )
     }
 }
 
@@ -895,6 +1043,7 @@ private fun RepayOrManageDebtContent(
     deudasCruzadas: List<DeudaRelacionDetalle>,
     paridadUsdMxn: Double,
     baseCurrency: String,
+    mesContable: String,
     selectedDebtPair: Pair<Long, Long>?,
     onSwitchToBorrow: () -> Unit,
     onAbonarDeuda: (
@@ -905,13 +1054,15 @@ private fun RepayOrManageDebtContent(
         cuentaDestinoId: Long,
         destinoDestinoId: Long,
         montoSalida: Double,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
     onCondonarDeuda: (
         duenoDeudorId: Long,
         duenoAcreedorId: Long,
         monto: Double,
-        descripcion: String
+        descripcion: String,
+        fecha: String
     ) -> Unit,
     modifier: Modifier = Modifier,
     onDirtyChange: (Boolean) -> Unit = {}
@@ -940,6 +1091,7 @@ private fun RepayOrManageDebtContent(
             it.duenoDeudorId == activePair.first && it.duenoAcreedorId == activePair.second
         } ?: deudasCruzadas.first()
 
+        val isSelfDebt = activeDebt.duenoDeudorId == activeDebt.duenoAcreedorId
         val enabledCuentas = cuentas.filter { it.cuenta.habilitada }
         val deudorCuentas = cuentas.filter { it.belongsToOwner(activeDebt.duenoDeudorId) }
         val enabledDeudorCuentas = deudorCuentas.filter { it.cuenta.habilitada }
@@ -955,14 +1107,55 @@ private fun RepayOrManageDebtContent(
         var cuentaOrigenId by remember(activeDebt.duenoDeudorId, deudorSlotInit) { mutableStateOf(deudorSlotInit?.first ?: 0L) }
         var destinoOrigenId by remember(activeDebt.duenoDeudorId, deudorSlotInit) { mutableStateOf(deudorSlotInit?.second ?: 0L) }
 
-        val acreedorSlotInit = remember(activeDebt.duenoAcreedorId, saldos4D, enabledCuentas, presupuestos) {
-            pickBestSlotForOwner(activeDebt.duenoAcreedorId, enabledCuentas, presupuestos, saldos4D)
+        val acreedorSlotInit = remember(
+            activeDebt.duenoDeudorId,
+            activeDebt.duenoAcreedorId,
+            activeDebt.historial,
+            saldos4D,
+            enabledCuentas,
+            presupuestos
+        ) {
+            if (isSelfDebt) {
+                val originId = deudorSlotInit?.first
+                val negativeTargetId = activeDebt.historial
+                    .firstOrNull { it.tipoMovimiento == "PRESTAMO_FAMILIAR" && it.cuentaDestinoId != null }
+                    ?.cuentaDestinoId
+                    ?.takeIf { id -> id != originId && enabledAcreedorCuentas.any { it.cuenta.id == id } }
+                    ?: enabledAcreedorCuentas.firstOrNull { it.cuenta.id != originId && it.saldoFisico < 0.0 }?.cuenta?.id
+                    ?: enabledAcreedorCuentas.firstOrNull { it.cuenta.id != originId }?.cuenta?.id
+                val targetBudgetId = acreedorBudgets.firstOrNull()?.destino?.id
+                if (negativeTargetId != null && targetBudgetId != null) {
+                    negativeTargetId to targetBudgetId
+                } else {
+                    pickBestSlotForOwner(activeDebt.duenoAcreedorId, enabledCuentas, presupuestos, saldos4D)
+                }
+            } else {
+                // Intentar preseleccionar cuenta/apartado si proviene de deuda inicial ("→ Cuenta / Apartado")
+                val initialDesc = activeDebt.historial
+                    .firstOrNull { it.tipoMovimiento == "PRESTAMO_FAMILIAR" && it.descripcion.contains("→") }
+                    ?.descripcion
+                val arrowPart = initialDesc?.substringAfter("→", "")?.trim().orEmpty()
+                val accHint = arrowPart.substringBefore("/", "").trim()
+                val budHint = arrowPart.substringAfter("/", "").trim()
+                val matchedAcc = enabledAcreedorCuentas.find { it.cuenta.nombre.equals(accHint, ignoreCase = true) }?.cuenta?.id
+                val matchedBud = acreedorBudgets.find { it.destino.nombre.equals(budHint, ignoreCase = true) }?.destino?.id
+                if (matchedAcc != null && matchedBud != null) {
+                    matchedAcc to matchedBud
+                } else {
+                    pickBestSlotForOwner(activeDebt.duenoAcreedorId, enabledCuentas, presupuestos, saldos4D)
+                }
+            }
         }
         var cuentaDestinoId by remember(activeDebt.duenoAcreedorId, acreedorSlotInit) { mutableStateOf(acreedorSlotInit?.first ?: 0L) }
         var destinoDestinoId by remember(activeDebt.duenoAcreedorId, acreedorSlotInit) { mutableStateOf(acreedorSlotInit?.second ?: 0L) }
 
         val cOrig = enabledDeudorCuentas.find { it.cuenta.id == cuentaOrigenId } ?: enabledDeudorCuentas.firstOrNull()
-        val cDest = enabledAcreedorCuentas.find { it.cuenta.id == cuentaDestinoId } ?: enabledAcreedorCuentas.firstOrNull()
+        val candidateDestCuentas = if (isSelfDebt && cOrig != null) {
+            enabledAcreedorCuentas.filter { it.cuenta.id != cOrig.cuenta.id }
+        } else {
+            enabledAcreedorCuentas
+        }
+        val cDest = candidateDestCuentas.find { it.cuenta.id == cuentaDestinoId } ?: candidateDestCuentas.firstOrNull()
         val pOrig = deudorBudgets.find { it.destino.id == destinoOrigenId } ?: deudorBudgets.firstOrNull()
         val pDest = acreedorBudgets.find { it.destino.id == destinoDestinoId } ?: acreedorBudgets.firstOrNull()
         val originCurrency = cOrig?.cuenta?.moneda ?: baseCurrency
@@ -991,6 +1184,7 @@ private fun RepayOrManageDebtContent(
         }
 
         var nota by remember { mutableStateOf("") }
+        var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
         var showHistory by remember { mutableStateOf(false) }
         var showCondonarConfirm by remember { mutableStateOf(false) }
 
@@ -1016,8 +1210,7 @@ private fun RepayOrManageDebtContent(
         }
 
         val scrollState = rememberScrollState()
-        val focusManager = LocalFocusManager.current
-        val keyboardController = LocalSoftwareKeyboardController.current
+        val dismissKeyboard = rememberDismissKeyboard()
 
         Column(
             modifier = Modifier
@@ -1049,6 +1242,7 @@ private fun RepayOrManageDebtContent(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(ContainerHigh)
                                 .clickable {
+                                    dismissKeyboard()
                                     val txt = if (halfOrig % 1.0 == 0.0) halfOrig.toLong().toString() else String.format(Locale.US, "%.2f", halfOrig)
                                     amountValue = TextFieldValue(txt, TextRange(txt.length))
                                 }
@@ -1062,6 +1256,7 @@ private fun RepayOrManageDebtContent(
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(PrimaryLime.copy(alpha = 0.2f))
                                 .clickable {
+                                    dismissKeyboard()
                                     val txt = if (totalOrig % 1.0 == 0.0) totalOrig.toLong().toString() else String.format(Locale.US, "%.2f", totalOrig)
                                     amountValue = TextFieldValue(txt, TextRange(txt.length))
                                 }
@@ -1105,7 +1300,10 @@ private fun RepayOrManageDebtContent(
                         color = if (isSelected) DebtAlertRed.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.12f),
                         shape = RoundedCornerShape(14.dp)
                     )
-                    .clickable { activePair = d.duenoDeudorId to d.duenoAcreedorId }
+                    .clickable {
+                        dismissKeyboard()
+                        activePair = d.duenoDeudorId to d.duenoAcreedorId
+                    }
                     .padding(12.dp)
             ) {
                 Column {
@@ -1119,7 +1317,10 @@ private fun RepayOrManageDebtContent(
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Text(
-                                    "${d.duenoDeudorNombre} debe a ${d.duenoAcreedorNombre}",
+                                    if (d.duenoDeudorId == d.duenoAcreedorId)
+                                        "${d.duenoDeudorNombre} (Deuda propia entre cuentas)"
+                                    else
+                                        "${d.duenoDeudorNombre} debe a ${d.duenoAcreedorNombre}",
                                     color = TextPrimary,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold
@@ -1146,7 +1347,10 @@ private fun RepayOrManageDebtContent(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable { showHistory = !showHistory }
+                                .clickable {
+                                    dismissKeyboard()
+                                    showHistory = !showHistory
+                                }
                                 .padding(vertical = 4.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1222,7 +1426,10 @@ private fun RepayOrManageDebtContent(
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CardCerulean)
-                .clickable(enabled = deudorCuentas.isNotEmpty()) { showMenuCuentaOrig = true }
+                .clickable(enabled = deudorCuentas.isNotEmpty()) {
+                    dismissKeyboard()
+                    showMenuCuentaOrig = true
+                }
                 .padding(10.dp)
                 .testTag("repay_orig_account_selector")
         ) {
@@ -1273,14 +1480,17 @@ private fun RepayOrManageDebtContent(
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CardCerulean)
-                .clickable(enabled = deudorBudgets.isNotEmpty()) { showMenuPresOrig = true }
+                .clickable(enabled = deudorBudgets.isNotEmpty()) {
+                    dismissKeyboard()
+                    showMenuPresOrig = true
+                }
                 .padding(10.dp)
                 .testTag("repay_orig_budget_selector")
         ) {
             Column {
-                Text("PRESUPUESTO ORIGEN", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("APARTADO ORIGEN", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    pOrig?.destino?.nombre ?: "Sin presupuestos",
+                    pOrig?.destino?.nombre ?: "Sin apartados",
                     color = if (pOrig != null) TextPrimary else DebtAlertRed,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -1308,8 +1518,13 @@ private fun RepayOrManageDebtContent(
         Icon(Icons.Default.ArrowDownward, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(16.dp))
     }
 
-    // Destino: Acreedor recibe en (solo cuentas y presupuestos del acreedor)
-    Text("RECIBE ${activeDebt.duenoAcreedorNombre.uppercase()} EN:", color = TextMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+    // Destino: Acreedor recibe en (u otra cuenta propia para reponer saldo negativo)
+    Text(
+        if (isSelfDebt) "ABONA / REPONE EN CUENTA:" else "RECIBE ${activeDebt.duenoAcreedorNombre.uppercase()} EN:",
+        color = TextMuted,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold
+    )
     Spacer(modifier = Modifier.height(6.dp))
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
@@ -1317,7 +1532,10 @@ private fun RepayOrManageDebtContent(
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CardCerulean)
-                .clickable(enabled = acreedorCuentas.isNotEmpty()) { showMenuCuentaDest = true }
+                .clickable(enabled = acreedorCuentas.isNotEmpty()) {
+                    dismissKeyboard()
+                    showMenuCuentaDest = true
+                }
                 .padding(10.dp)
                 .testTag("repay_dest_account_selector")
         ) {
@@ -1339,13 +1557,18 @@ private fun RepayOrManageDebtContent(
             }
             DropdownMenu(expanded = showMenuCuentaDest, onDismissRequest = { showMenuCuentaDest = false }, modifier = Modifier.background(ContainerHigh)) {
                 acreedorCuentas.forEach { c ->
-                    val isEnabled = c.cuenta.habilitada
+                    val isSameAcc = isSelfDebt && c.cuenta.id == cOrig?.cuenta?.id
+                    val isEnabled = c.cuenta.habilitada && !isSameAcc
                     DropdownMenuItem(
                         enabled = isEnabled,
                         text = {
                             Text(
-                                if (isEnabled) "${c.cuenta.nombre} (${c.cuenta.moneda})"
-                                else "${c.cuenta.nombre} (${c.cuenta.moneda}) • Desactivada",
+                                when {
+                                    !c.cuenta.habilitada -> "${c.cuenta.nombre} (${c.cuenta.moneda}) • Desactivada"
+                                    isSameAcc -> "${c.cuenta.nombre} (${c.cuenta.moneda}) • Cuenta origen"
+                                    c.saldoFisico < 0.0 -> "${c.cuenta.nombre} (${maskedCurrency(c.saldoFisico)} ${c.cuenta.moneda})"
+                                    else -> "${c.cuenta.nombre} (${c.cuenta.moneda})"
+                                },
                                 color = if (isEnabled) TextPrimary else TextMuted
                             )
                         },
@@ -1363,14 +1586,17 @@ private fun RepayOrManageDebtContent(
                 .weight(1f)
                 .clip(RoundedCornerShape(12.dp))
                 .background(CardCerulean)
-                .clickable(enabled = acreedorBudgets.isNotEmpty()) { showMenuPresDest = true }
+                .clickable(enabled = acreedorBudgets.isNotEmpty()) {
+                    dismissKeyboard()
+                    showMenuPresDest = true
+                }
                 .padding(10.dp)
                 .testTag("repay_dest_budget_selector")
         ) {
             Column {
-                Text("PRESUPUESTO DESTINO", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("APARTADO DESTINO", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    pDest?.destino?.nombre ?: "Sin presupuestos",
+                    pDest?.destino?.nombre ?: "Sin apartados",
                     color = if (pDest != null) TextPrimary else DebtAlertRed,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
@@ -1393,10 +1619,14 @@ private fun RepayOrManageDebtContent(
         }
     }
 
-    if (cOrig == null || pOrig == null || cDest == null || pDest == null) {
+    if (cOrig == null || pOrig == null || cDest == null || pDest == null || (isSelfDebt && cOrig.cuenta.id == cDest.cuenta.id)) {
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "Ambos dueños requieren cuenta activa y presupuesto para devolver con dinero real, o condona la deuda abajo.",
+            text = if (isSelfDebt) {
+                "Necesitas otra cuenta activa distinta con apartado para transferir el pago, o salda la deuda abajo sin mover efectivo."
+            } else {
+                "Ambos dueños requieren cuenta activa y apartado para devolver con dinero real, o condona la deuda abajo."
+            },
             color = DebtAlertRed,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
@@ -1410,6 +1640,21 @@ private fun RepayOrManageDebtContent(
 
     Spacer(modifier = Modifier.height(10.dp))
 
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("FECHA DE DEVOLUCIÓN", color = TextSecondary, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
+        AuraDatePickerChip(
+            selectedDate = selectedDate,
+            onDateSelected = { selectedDate = it },
+            testTag = "repay_date_selector"
+        )
+    }
+
+    Spacer(modifier = Modifier.height(8.dp))
+
     OutlinedTextField(
         value = nota,
         onValueChange = { nota = it },
@@ -1419,7 +1664,7 @@ private fun RepayOrManageDebtContent(
         modifier = Modifier.fillMaxWidth(),
         singleLine = true,
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboardController?.hide() }),
+        keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
         shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = CardCerulean,
@@ -1436,10 +1681,11 @@ private fun RepayOrManageDebtContent(
 
     Spacer(modifier = Modifier.height(10.dp))
 
-    val hasValidRepayAccounts = cOrig != null && pOrig != null && cDest != null && pDest != null
+    val hasValidRepayAccounts = cOrig != null && pOrig != null && cDest != null && pDest != null && (!isSelfDebt || cOrig.cuenta.id != cDest.cuenta.id)
     val canRepay = amount > 0.0 && hasValidRepayAccounts && slotDispDeudor >= amount - 0.009
     Button(
         onClick = {
+            dismissKeyboard()
             val origAccount = cOrig ?: return@Button
             val origBudget = pOrig ?: return@Button
             val destAccount = cDest ?: return@Button
@@ -1452,7 +1698,8 @@ private fun RepayOrManageDebtContent(
                 destAccount.cuenta.id,
                 destBudget.destino.id,
                 amount,
-                nota
+                nota,
+                selectedDate
             )
         },
         enabled = canRepay,
@@ -1469,7 +1716,10 @@ private fun RepayOrManageDebtContent(
     Spacer(modifier = Modifier.height(4.dp))
 
     TextButton(
-        onClick = { showCondonarConfirm = true },
+        onClick = {
+            dismissKeyboard()
+            showCondonarConfirm = true
+        },
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 44.dp)
@@ -1503,7 +1753,8 @@ private fun RepayOrManageDebtContent(
                             activeDebt.duenoDeudorId,
                             activeDebt.duenoAcreedorId,
                             activeDebt.montoPendiente,
-                            nota.ifBlank { "Condonación y compensación por acuerdo" }
+                            nota.ifBlank { "Condonación y compensación por acuerdo" },
+                            selectedDate
                         )
                     }
                 ) {

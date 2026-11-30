@@ -26,7 +26,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditNote
@@ -53,8 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -79,9 +76,6 @@ import com.example.ui.theme.SecondarySky
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @Composable
 fun RegisterExpenseSheet(
@@ -89,6 +83,7 @@ fun RegisterExpenseSheet(
     duenos: List<DuenoResumen>,
     presupuestos: List<PresupuestoResumen>,
     categorias: List<CategoriaEntity>,
+    mesContable: String = getCurrentSystemMonth(),
     onDismiss: () -> Unit,
     onSubmit: (
         cuentaId: Long,
@@ -99,9 +94,11 @@ fun RegisterExpenseSheet(
         descripcion: String,
         usarPrestamo: Boolean,
         duenoRespaldoId: Long?,
-        destinoRespaldoId: Long?
+        destinoRespaldoId: Long?,
+        fecha: String
     ) -> Unit,
-    onOpenNewCategory: () -> Unit,
+    onOpenNewCategory: () -> Unit = {},
+    onCreateCategory: ((nombre: String, tipo: String, icono: String, onCreated: (Long) -> Unit) -> Unit)? = null,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
     var amountValue by remember { mutableStateOf(TextFieldValue("")) }
@@ -121,6 +118,9 @@ fun RegisterExpenseSheet(
     }
     val expenseCats = categorias.filter { it.tipo == "GASTO" || it.tipo == "AMBOS" }.ifEmpty { categorias }
     var selectedCategoriaId by remember { mutableStateOf(expenseCats.firstOrNull()?.id ?: 0L) }
+
+    var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
+    var showInlineNewCategory by remember { mutableStateOf(false) }
 
     var showCuentaMenu by remember { mutableStateOf(false) }
     var showDuenoMenu by remember { mutableStateOf(false) }
@@ -147,8 +147,7 @@ fun RegisterExpenseSheet(
     val isInsufficient = selectedCuentaRes != null && remaining < 0
 
     val scrollState = rememberScrollState()
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
+    val dismissKeyboard = rememberDismissKeyboard()
 
     Column(
         modifier = Modifier
@@ -176,7 +175,10 @@ fun RegisterExpenseSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDismiss) {
+                IconButton(onClick = {
+                    dismissKeyboard()
+                    onDismiss()
+                }) {
                     Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = TextSecondary)
                 }
                 Spacer(modifier = Modifier.width(4.dp))
@@ -194,7 +196,7 @@ fun RegisterExpenseSheet(
                 subtitle = if (allDisabled) {
                     "Todas tus cuentas están desactivadas. Activa al menos una en Dueños para registrar un gasto."
                 } else {
-                    "Para registrar un gasto necesitas al menos 1 Dueño, 1 Cuenta activa y 1 Presupuesto."
+                    "Para registrar un gasto necesitas al menos 1 Dueño, 1 Cuenta activa y 1 Apartado."
                 },
                 actionLabel = "Entendido",
                 onAction = onDismiss
@@ -305,10 +307,12 @@ fun RegisterExpenseSheet(
             label = { Text("Concepto", color = TextSecondary, fontSize = 11.sp) },
             placeholder = { Text("Ej. Supermercado, Café, Gasolina...", color = TextMuted) },
             leadingIcon = { Icon(Icons.Default.EditNote, contentDescription = null, tint = PrimaryLime) },
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("expense_concept_input"),
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboardController?.hide() }),
+            keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
             shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = CardCerulean,
@@ -334,7 +338,10 @@ fun RegisterExpenseSheet(
                     .clip(RoundedCornerShape(12.dp))
                     .background(CardCerulean)
                     .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
-                    .clickable { showDuenoMenu = true }
+                    .clickable {
+                        dismissKeyboard()
+                        showDuenoMenu = true
+                    }
                     .padding(8.dp)
                     .testTag("expense_owner_selector")
             ) {
@@ -374,7 +381,10 @@ fun RegisterExpenseSheet(
                     .clip(RoundedCornerShape(12.dp))
                     .background(CardCerulean)
                     .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
-                    .clickable(enabled = ownerCuentas.isNotEmpty()) { showCuentaMenu = true }
+                    .clickable(enabled = ownerCuentas.isNotEmpty()) {
+                        dismissKeyboard()
+                        showCuentaMenu = true
+                    }
                     .padding(8.dp)
                     .testTag("expense_account_selector")
             ) {
@@ -431,7 +441,10 @@ fun RegisterExpenseSheet(
                     .clip(RoundedCornerShape(12.dp))
                     .background(CardCerulean)
                     .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(12.dp))
-                    .clickable(enabled = duenoPresupuestos.isNotEmpty()) { showDestinoMenu = true }
+                    .clickable(enabled = duenoPresupuestos.isNotEmpty()) {
+                        dismissKeyboard()
+                        showDestinoMenu = true
+                    }
                     .padding(8.dp)
                     .testTag("expense_budget_selector")
             ) {
@@ -442,8 +455,8 @@ fun RegisterExpenseSheet(
                     ) {
                         Icon(Icons.Default.FolderOpen, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(13.dp))
                     }
-                    Text("PRESUPUESTO", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    val pName = selectedDestinoRes?.destino?.nombre ?: "Sin presup."
+                    Text("APARTADO", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    val pName = selectedDestinoRes?.destino?.nombre ?: "Sin apart."
                     Text(
                         pName,
                         color = if (selectedDestinoRes != null) TextPrimary else DebtAlertRed,
@@ -476,7 +489,7 @@ fun RegisterExpenseSheet(
             Spacer(modifier = Modifier.height(6.dp))
             val ownerName = duenos.find { it.dueno.id == selectedDuenoId }?.dueno?.nombre ?: "Este dueño"
             Text(
-                text = "$ownerName necesita al menos 1 cuenta activa y 1 presupuesto asignado para registrar un gasto.",
+                text = "$ownerName necesita al menos 1 cuenta activa y 1 apartado asignado para registrar un gasto.",
                 color = DebtAlertRed,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
@@ -492,27 +505,20 @@ fun RegisterExpenseSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text("CATEGORÍA", color = TextSecondary, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
-            val todayStr = SimpleDateFormat("d 'de' MMMM", Locale("es", "MX")).format(Date())
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(CardCerulean)
-                    .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(20.dp))
-                    .padding(horizontal = 10.dp, vertical = 3.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.CalendarToday, contentDescription = null, tint = SecondarySky, modifier = Modifier.size(12.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Hoy, $todayStr", color = TextSecondary, fontSize = 11.sp)
-                }
-            }
+            AuraDatePickerChip(
+                selectedDate = selectedDate,
+                onDateSelected = { selectedDate = it },
+                testTag = "expense_date_selector"
+            )
         }
 
         Spacer(modifier = Modifier.height(8.dp))
 
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("expense_categories_row")
         ) {
             item {
                 Box(
@@ -520,8 +526,16 @@ fun RegisterExpenseSheet(
                         .clip(RoundedCornerShape(20.dp))
                         .background(CardCerulean)
                         .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(20.dp))
-                        .clickable { onOpenNewCategory() }
+                        .clickable {
+                            dismissKeyboard()
+                            if (onCreateCategory != null) {
+                                showInlineNewCategory = true
+                            } else {
+                                onOpenNewCategory()
+                            }
+                        }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("expense_new_category_btn")
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Add, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(16.dp))
@@ -542,15 +556,28 @@ fun RegisterExpenseSheet(
                             if (isSelected) PrimaryLime else Color.White.copy(alpha = 0.15f),
                             RoundedCornerShape(20.dp)
                         )
-                        .clickable { selectedCategoriaId = cat.id }
+                        .clickable {
+                            dismissKeyboard()
+                            selectedCategoriaId = cat.id
+                        }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("expense_category_chip_${cat.id}")
                 ) {
-                    Text(
-                        text = cat.nombre,
-                        color = if (isSelected) OnPrimaryDark else TextPrimary,
-                        fontSize = 12.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = getAuraIcon(cat.icono),
+                            contentDescription = null,
+                            tint = if (isSelected) OnPrimaryDark else SecondarySky,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = cat.nombre,
+                            color = if (isSelected) OnPrimaryDark else TextPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                        )
+                    }
                 }
             }
         }
@@ -564,7 +591,7 @@ fun RegisterExpenseSheet(
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus(); keyboardController?.hide() }),
+            keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
             shape = RoundedCornerShape(12.dp),
             colors = OutlinedTextFieldDefaults.colors(
                 focusedContainerColor = CardCerulean,
@@ -583,6 +610,7 @@ fun RegisterExpenseSheet(
 
         Button(
             onClick = {
+                dismissKeyboard()
                 val targetCuentaId = selectedCuentaRes?.cuenta?.id ?: return@Button
                 val targetDestId = selectedDestinoRes?.destino?.id ?: return@Button
                 val respaldo = duenos.find { it.dueno.id != selectedDuenoId }
@@ -596,7 +624,8 @@ fun RegisterExpenseSheet(
                     concepto.ifBlank { "Gasto registrado" } + if (nota.isNotBlank()) " - $nota" else "",
                     isInsufficient && respaldo != null && respaldoDest != null,
                     respaldo?.dueno?.id,
-                    respaldoDest?.destino?.id
+                    respaldoDest?.destino?.id,
+                    selectedDate
                 )
             },
             enabled = amount > 0.0 && selectedCuentaRes != null && selectedCuentaRes.cuenta.habilitada && selectedDestinoRes != null,
@@ -613,4 +642,16 @@ fun RegisterExpenseSheet(
             Text("Guardar Gasto (${FormatCurrency(amount, currency)})", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
     }
+
+    InlineNewCategoryOverlay(
+        visible = showInlineNewCategory && onCreateCategory != null,
+        initialTipo = "GASTO",
+        onDismiss = { showInlineNewCategory = false },
+        onCreateCategory = { nombreCat, tipoCat, iconoCat ->
+            onCreateCategory?.invoke(nombreCat, tipoCat, iconoCat) { newId ->
+                selectedCategoriaId = newId
+                showInlineNewCategory = false
+            }
+        }
+    )
 }

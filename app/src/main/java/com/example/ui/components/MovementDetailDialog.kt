@@ -136,8 +136,8 @@ fun MovementDetailDialog(
                     )
                     Text(
                         when {
-                            isGasto -> "Los ${maskedCurrency(rawAmount)} $currency regresarán automáticamente al dueño, cuenta y presupuesto de donde salieron."
-                            isIngreso -> "Los ${maskedCurrency(rawAmount)} $currency se descontarán de la cuenta y presupuesto donde fueron depositados."
+                            isGasto -> "Los ${maskedCurrency(rawAmount)} $currency regresarán automáticamente al dueño, cuenta y apartado de donde salieron."
+                            isIngreso -> "Los ${maskedCurrency(rawAmount)} $currency se descontarán de la cuenta y apartado donde fueron depositados."
                             isPrestamo -> "Se revertirá el préstamo y se recalculará la deuda entre dueños correspondiente."
                             isLiquidacion -> "La liquidación quedará sin efecto y la deuda volverá a su estado pendiente anterior."
                             else -> "Los fondos regresarán exactamente a sus coordenadas de origen como si el movimiento nunca hubiera ocurrido."
@@ -289,7 +289,7 @@ fun MovementDetailDialog(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.FolderOpen, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Presupuesto: $destOrig", color = TextPrimary, fontSize = 12.sp)
+                                    Text("Apartado: $destOrig", color = TextPrimary, fontSize = 12.sp)
                                 }
                             }
                         }
@@ -331,7 +331,7 @@ fun MovementDetailDialog(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Default.FolderOpen, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Presupuesto: $destDest", color = TextPrimary, fontSize = 12.sp)
+                                    Text("Apartado: $destDest", color = TextPrimary, fontSize = 12.sp)
                                 }
                             }
                         }

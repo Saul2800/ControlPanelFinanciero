@@ -332,7 +332,6 @@ class AuraRepository(private val dao: AuraDao) {
         for (m in movimientos) {
             val orig = m.duenoOrigenId ?: continue
             val dest = m.duenoDestinoId ?: continue
-            if (orig == dest) continue
 
             val isPrestamo = m.tipoMovimiento == "PRESTAMO_FAMILIAR" && m.pendienteReponer
             val isLiquidacion = m.tipoMovimiento == "LIQUIDACION_PRESTAMO"
@@ -343,7 +342,15 @@ class AuraRepository(private val dao: AuraDao) {
             val pairKey = low to high
             pairMovs.getOrPut(pairKey) { mutableListOf() }.add(m)
 
-            if (isPrestamo) {
+            if (orig == dest) {
+                if (isPrestamo) {
+                    val amt = amountInBase(m, preferDest = false)
+                    pairBalances[pairKey] = (pairBalances[pairKey] ?: 0.0) + amt
+                } else {
+                    val amt = amountInBase(m, preferDest = true)
+                    pairBalances[pairKey] = (pairBalances[pairKey] ?: 0.0) - amt
+                }
+            } else if (isPrestamo) {
                 // orig = Acreedor (prestó), dest = Deudor (recibió)
                 val amt = amountInBase(m, preferDest = false)
                 val delta = if (dest == low) amt else -amt
@@ -358,7 +365,9 @@ class AuraRepository(private val dao: AuraDao) {
 
         return pairBalances.mapNotNull { (pairKey, rawBalance) ->
             val rounded = round(rawBalance * 100.0) / 100.0
-            if (kotlin.math.abs(rounded) < 0.01) return@mapNotNull null
+            val isSelfDebt = pairKey.first == pairKey.second
+            if (isSelfDebt && rounded < 0.01) return@mapNotNull null
+            if (!isSelfDebt && kotlin.math.abs(rounded) < 0.01) return@mapNotNull null
 
             val deudorId = if (rounded > 0) pairKey.first else pairKey.second
             val acreedorId = if (rounded > 0) pairKey.second else pairKey.first
@@ -372,7 +381,7 @@ class AuraRepository(private val dao: AuraDao) {
             val recentDesc = history
                 .firstOrNull { it.tipoMovimiento == "PRESTAMO_FAMILIAR" && it.descripcion.isNotBlank() }
                 ?.descripcion
-                ?: "Saldo pendiente entre dueños"
+                ?: if (isSelfDebt) "Deuda propia entre cuentas" else "Saldo pendiente entre dueños"
 
             DeudaRelacionDetalle(
                 duenoDeudorId = deudorId,
@@ -576,7 +585,7 @@ class AuraRepository(private val dao: AuraDao) {
         }
 
         fun matchesOrigin(m: MovimientoEntity): Boolean {
-            if (m.cuentaOrigenId == null || m.montoSalida == null) return false
+            if (m.cuentaOrigenId == null || m.destinoOrigenId == null || m.montoSalida == null) return false
             val ownerOk = filterDuenoId == null || m.duenoOrigenId == filterDuenoId
             val accOk = filterCuentaId == null || m.cuentaOrigenId == filterCuentaId
             val presOk = filterPresupuestoId == null || m.destinoOrigenId == filterPresupuestoId
@@ -584,7 +593,7 @@ class AuraRepository(private val dao: AuraDao) {
         }
 
         fun matchesDest(m: MovimientoEntity): Boolean {
-            if (m.cuentaDestinoId == null || m.montoEntrada == null) return false
+            if (m.cuentaDestinoId == null || m.destinoDestinoId == null || m.montoEntrada == null) return false
             val ownerOk = filterDuenoId == null || m.duenoDestinoId == filterDuenoId
             val accOk = filterCuentaId == null || m.cuentaDestinoId == filterCuentaId
             val presOk = filterPresupuestoId == null || m.destinoDestinoId == filterPresupuestoId
@@ -822,7 +831,8 @@ class AuraRepository(private val dao: AuraDao) {
         destinoOrigenId: Long,
         destinoDestinoId: Long,
         monto: Double,
-        descripcion: String
+        descripcion: String,
+        operacionPadreId: String? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
         requireCuentaHabilitada(cuentaId)?.let { return@withContext Result.failure(Exception(it)) }
@@ -842,6 +852,7 @@ class AuraRepository(private val dao: AuraDao) {
             destinoDestinoId = destinoDestinoId,
             mesDestino = mesContable,
             montoEntrada = monto,
+            operacionPadreId = operacionPadreId,
             descripcion = descripcion
         )
         dao.insertMovimiento(mov)
@@ -855,13 +866,13 @@ class AuraRepository(private val dao: AuraDao) {
         saldoFisicoReal: Double,
         duenoAbsorbeId: Long,
         destinoAbsorbeId: Long,
-        nota: String?
+        nota: String?,
+        fecha: String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
     ): Result<Unit> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
         requireCuentaHabilitada(cuentaId)?.let { return@withContext Result.failure(Exception(it)) }
         ensurePeriodoAbierto(mesContable)
         val diferencia = round((saldoFisicoReal - saldoTeorico) * 100.0) / 100.0
-        val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
 
         val arqueoId = dao.insertArqueo(
             ArqueoEntity(
@@ -913,7 +924,11 @@ class AuraRepository(private val dao: AuraDao) {
         Result.success(Unit)
     }
 
-    suspend fun pagarCompromiso(compromisoId: Long, mesContable: String): Result<Unit> = withContext(Dispatchers.IO) {
+    suspend fun pagarCompromiso(
+        compromisoId: Long,
+        mesContable: String,
+        fecha: String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
         ensurePeriodoAbierto(mesContable)
         val compromisos = dao.getCompromisosPorMes(mesContable).first()
@@ -921,7 +936,6 @@ class AuraRepository(private val dao: AuraDao) {
             ?: return@withContext Result.failure(Exception("Compromiso no encontrado"))
         requireCuentaHabilitada(comp.cuentaId, "asociada")?.let { return@withContext Result.failure(Exception(it)) }
 
-        val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
         val movId = dao.insertMovimiento(
             MovimientoEntity(
                 usuarioId = 1,
@@ -962,8 +976,12 @@ class AuraRepository(private val dao: AuraDao) {
         if (monto <= 0.0) {
             return@withContext Result.failure(Exception("El monto del préstamo debe ser mayor a $0.00"))
         }
-        if (duenoAcreedorId == duenoDeudorId) {
-            return@withContext Result.failure(Exception("El dueño que presta y quien recibe deben ser distintos"))
+        val isSameOwner = duenoAcreedorId == duenoDeudorId
+        if (isSameOwner && gastoDirecto) {
+            return@withContext Result.failure(Exception("Para un autopréstamo entre cuentas propias selecciona 'Pasar a cuenta / apartado'."))
+        }
+        if (isSameOwner && (cuentaDeudorId == null || cuentaDeudorId == cuentaAcreedorId)) {
+            return@withContext Result.failure(Exception("Para transferirte a ti mismo, selecciona una cuenta destino diferente a la de origen."))
         }
 
         val allMovs = dao.getAllMovimientos().first()
@@ -980,7 +998,7 @@ class AuraRepository(private val dao: AuraDao) {
 
         if (saldoDisponible < monto - 0.009) {
             return@withContext Result.failure(
-                Exception("Fondos insuficientes en la cuenta/presupuesto del acreedor (disponible: $%.2f)".format(saldoDisponible))
+                Exception("Fondos insuficientes en la cuenta/apartado del acreedor (disponible: $%.2f)".format(saldoDisponible))
             )
         }
 
@@ -995,7 +1013,11 @@ class AuraRepository(private val dao: AuraDao) {
 
         ensurePeriodoAbierto(mesContable)
         val nota = descripcion.trim().ifBlank {
-            if (gastoDirecto) "Gasto cubierto con dinero prestado" else "Préstamo entre dueños"
+            when {
+                isSameOwner -> "Autopréstamo entre cuentas propias"
+                gastoDirecto -> "Gasto cubierto con dinero prestado"
+                else -> "Préstamo entre dueños"
+            }
         }
 
         if (gastoDirecto) {
@@ -1034,7 +1056,7 @@ class AuraRepository(private val dao: AuraDao) {
             val cDestId = cuentaDeudorId
                 ?: return@withContext Result.failure(Exception("Selecciona la cuenta destino"))
             val dDestId = destinoDeudorId
-                ?: return@withContext Result.failure(Exception("Selecciona el presupuesto destino"))
+                ?: return@withContext Result.failure(Exception("Selecciona el apartado destino"))
             val cuentaDest = cuentasMap[cDestId]
                 ?: return@withContext Result.failure(Exception("Cuenta destino no encontrada"))
             if (!cuentaDest.habilitada) {
@@ -1088,8 +1110,8 @@ class AuraRepository(private val dao: AuraDao) {
         if (montoSalida <= 0.0) {
             return@withContext Result.failure(Exception("El monto a devolver debe ser mayor a $0.00"))
         }
-        if (duenoDeudorId == duenoAcreedorId) {
-            return@withContext Result.failure(Exception("El deudor y el acreedor deben ser dueños distintos"))
+        if (duenoDeudorId == duenoAcreedorId && cuentaOrigenId == cuentaDestinoId) {
+            return@withContext Result.failure(Exception("Para liquidar una deuda propia, selecciona una cuenta destino distinta a la cuenta de origen"))
         }
 
         val allMovs = dao.getAllMovimientos().first()
@@ -1106,7 +1128,7 @@ class AuraRepository(private val dao: AuraDao) {
 
         if (saldoDeudorSlot < montoSalida - 0.009) {
             return@withContext Result.failure(
-                Exception("Fondos insuficientes en esa cuenta/presupuesto para devolver (disponible: $%.2f)".format(saldoDeudorSlot))
+                Exception("Fondos insuficientes en esa cuenta/apartado para devolver (disponible: $%.2f)".format(saldoDeudorSlot))
             )
         }
 
@@ -1178,14 +1200,14 @@ class AuraRepository(private val dao: AuraDao) {
         duenoAcreedorId: Long,
         monto: Double,
         mesContable: String,
-        descripcion: String = "Condonación y compensación por acuerdo"
+        descripcion: String = "Condonación y compensación por acuerdo",
+        fecha: String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
     ): Result<Unit> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
         if (monto <= 0.0) {
             return@withContext Result.failure(Exception("El monto a condonar debe ser mayor a $0.00"))
         }
         ensurePeriodoAbierto(mesContable)
-        val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
         val mov = MovimientoEntity(
             usuarioId = 1,
             fechaOperacion = fecha,
@@ -1767,15 +1789,130 @@ class AuraRepository(private val dao: AuraDao) {
         moneda: String,
         saldoInicial: Double,
         duenoId: Long,
-        mesContable: String
-    ): Result<Long> = insertCuentaCompartida(
-        nombre = nombre,
-        tipo = tipo,
-        moneda = moneda,
-        aportes = listOf(duenoId to saldoInicial),
-        duenoPrincipalId = duenoId,
-        mesContable = mesContable
-    )
+        mesContable: String,
+        acreedorDuenoId: Long? = null,
+        acreedorCuentaId: Long? = null,
+        acreedorDestinoId: Long? = null
+    ): Result<Long> = withContext(Dispatchers.IO) {
+        if (saldoInicial.isNaN() || !saldoInicial.isFinite()) {
+            return@withContext Result.failure(Exception("Ingresa un saldo inicial numérico válido."))
+        }
+        val roundedSaldo = round(saldoInicial * 100.0) / 100.0
+        if (roundedSaldo > 0.0) {
+            return@withContext insertCuentaCompartida(
+                nombre = nombre,
+                tipo = tipo,
+                moneda = moneda,
+                aportes = listOf(duenoId to roundedSaldo),
+                duenoPrincipalId = duenoId,
+                mesContable = mesContable
+            )
+        }
+
+        val trimmed = nombre.trim()
+        if (trimmed.isBlank()) {
+            return@withContext Result.failure(Exception("El nombre de la cuenta no puede estar vacío"))
+        }
+        val existingCuentas = dao.getCuentasActivas().first()
+        if (existingCuentas.any { it.nombre.equals(trimmed, ignoreCase = true) }) {
+            return@withContext Result.failure(Exception("Ya existe una cuenta llamada '$trimmed'"))
+        }
+        requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
+
+        if (roundedSaldo < 0.0) {
+            if (acreedorDuenoId == null || acreedorCuentaId == null || acreedorDestinoId == null) {
+                return@withContext Result.failure(
+                    Exception("Para saldo inicial negativo debes seleccionar dueño acreedor, cuenta y apartado al que se le debe.")
+                )
+            }
+            val acreedorDueno = dao.getDuenoById(acreedorDuenoId)
+                ?: return@withContext Result.failure(Exception("El dueño acreedor seleccionado no existe"))
+            val acreedorCuenta = dao.getCuentaById(acreedorCuentaId)
+                ?: return@withContext Result.failure(Exception("La cuenta acreedora seleccionada no existe"))
+            if (!acreedorCuenta.activa || !acreedorCuenta.habilitada) {
+                return@withContext Result.failure(Exception("La cuenta acreedora '${acreedorCuenta.nombre}' está desactivada"))
+            }
+            val acreedorDestino = dao.getDestinoById(acreedorDestinoId)
+                ?: return@withContext Result.failure(Exception("El apartado acreedor seleccionado no existe"))
+            if (!acreedorDestino.activo || acreedorDestino.duenoId != acreedorDuenoId) {
+                return@withContext Result.failure(Exception("El apartado acreedor no pertenece al dueño seleccionado"))
+            }
+
+            ensurePeriodoAbierto(mesContable)
+            val cuentaId = dao.insertCuenta(
+                CuentaEntity(
+                    usuarioId = 1,
+                    nombre = trimmed,
+                    tipo = tipo,
+                    moneda = moneda,
+                    activa = true,
+                    visibleEnDashboard = true,
+                    duenoPrincipalId = duenoId
+                )
+            )
+            val destinosDeudor = dao.getDestinosPorDueno(duenoId).first()
+            val generalDeudorId = destinosDeudor.find { it.nombre.equals("General", ignoreCase = true) }?.id
+                ?: dao.insertDestino(
+                    DestinoEntity(usuarioId = 1, duenoId = duenoId, nombre = "General", icono = "account_balance_wallet")
+                )
+
+            val absSaldo = round(kotlin.math.abs(roundedSaldo) * 100.0) / 100.0
+            val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+            val parentId = UUID.randomUUID().toString()
+
+            val ajusteInicial = MovimientoEntity(
+                usuarioId = 1,
+                operacionPadreId = parentId,
+                fechaOperacion = fecha,
+                mesContable = mesContable,
+                tipoMovimiento = "AJUSTE",
+                cuentaOrigenId = cuentaId,
+                duenoOrigenId = duenoId,
+                destinoOrigenId = generalDeudorId,
+                mesOrigen = mesContable,
+                montoSalida = absSaldo,
+                descripcion = "Saldo inicial negativo de apertura en '$trimmed'"
+            )
+            val deudaPrevia = MovimientoEntity(
+                usuarioId = 1,
+                operacionPadreId = parentId,
+                fechaOperacion = fecha,
+                mesContable = mesContable,
+                tipoMovimiento = "PRESTAMO_FAMILIAR",
+                duenoOrigenId = acreedorDueno.id,
+                duenoDestinoId = duenoId,
+                cuentaDestinoId = cuentaId,
+                destinoDestinoId = null, // No suma positivo a la nueva cuenta ni descuenta al acreedor
+                montoSalida = absSaldo,
+                montoEntrada = absSaldo,
+                pendienteReponer = true,
+                descripcion = "Deuda inicial '$trimmed' → ${acreedorCuenta.nombre} / ${acreedorDestino.nombre}"
+            )
+            dao.insertMovimientos(listOf(ajusteInicial, deudaPrevia))
+            return@withContext Result.success(cuentaId)
+        }
+
+        // Saldo inicial == 0.00
+        ensurePeriodoAbierto(mesContable)
+        val cuentaId = dao.insertCuenta(
+            CuentaEntity(
+                usuarioId = 1,
+                nombre = trimmed,
+                tipo = tipo,
+                moneda = moneda,
+                activa = true,
+                visibleEnDashboard = true,
+                duenoPrincipalId = duenoId
+            )
+        )
+        val destinosDeudor = dao.getDestinosPorDueno(duenoId).first()
+        if (destinosDeudor.none { it.nombre.equals("General", ignoreCase = true) }) {
+            dao.insertDestino(
+                DestinoEntity(usuarioId = 1, duenoId = duenoId, nombre = "General", icono = "account_balance_wallet")
+            )
+        }
+        Result.success(cuentaId)
+    }
 
     suspend fun insertCuentaCompartida(
         nombre: String,
@@ -1789,14 +1926,18 @@ class AuraRepository(private val dao: AuraDao) {
         if (trimmed.isBlank()) {
             return@withContext Result.failure(Exception("El nombre de la cuenta no puede estar vacío"))
         }
+        if (aportes.isEmpty()) {
+            return@withContext Result.failure(Exception("Debes asignar al menos un dueño a la cuenta"))
+        }
+        if (aportes.any { it.second.isNaN() || !it.second.isFinite() }) {
+            return@withContext Result.failure(Exception("Ingresa montos numéricos válidos"))
+        }
+        if (aportes.any { it.second < 0.0 }) {
+            return@withContext Result.failure(Exception("En cuenta compartida los aportes deben ser >= $0.00 (para saldo negativo inicial usa cuenta individual)"))
+        }
         val groupedAportes = linkedMapOf<Long, Double>()
         for ((dId, monto) in aportes) {
-            if (monto > 0.0) {
-                groupedAportes[dId] = round(((groupedAportes[dId] ?: 0.0) + monto) * 100.0) / 100.0
-            }
-        }
-        if (groupedAportes.isEmpty()) {
-            return@withContext Result.failure(Exception("La cuenta debe crearse con saldo inicial mayor a $0.00"))
+            groupedAportes[dId] = round(((groupedAportes[dId] ?: 0.0) + monto) * 100.0) / 100.0
         }
         val existingCuentas = dao.getCuentasActivas().first()
         if (existingCuentas.any { it.nombre.equals(trimmed, ignoreCase = true) }) {
@@ -1820,7 +1961,8 @@ class AuraRepository(private val dao: AuraDao) {
         )
 
         val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-        val parentId = if (groupedAportes.size > 1) UUID.randomUUID().toString() else null
+        val positiveAportes = groupedAportes.filterValues { it > 0.0 }
+        val parentId = if (positiveAportes.size > 1) UUID.randomUUID().toString() else null
         val desc = if (groupedAportes.size > 1) {
             "Saldo inicial compartido de apertura de cuenta"
         } else {
@@ -1834,23 +1976,27 @@ class AuraRepository(private val dao: AuraDao) {
                 ?: dao.insertDestino(
                     DestinoEntity(usuarioId = 1, duenoId = duenoId, nombre = "General", icono = "account_balance_wallet")
                 )
-            movsToInsert.add(
-                MovimientoEntity(
-                    usuarioId = 1,
-                    operacionPadreId = parentId,
-                    fechaOperacion = fecha,
-                    mesContable = mesContable,
-                    tipoMovimiento = "INGRESO",
-                    cuentaDestinoId = cuentaId,
-                    duenoDestinoId = duenoId,
-                    destinoDestinoId = destinoId,
-                    mesDestino = mesContable,
-                    montoEntrada = monto,
-                    descripcion = desc
+            if (monto > 0.0) {
+                movsToInsert.add(
+                    MovimientoEntity(
+                        usuarioId = 1,
+                        operacionPadreId = parentId,
+                        fechaOperacion = fecha,
+                        mesContable = mesContable,
+                        tipoMovimiento = "INGRESO",
+                        cuentaDestinoId = cuentaId,
+                        duenoDestinoId = duenoId,
+                        destinoDestinoId = destinoId,
+                        mesDestino = mesContable,
+                        montoEntrada = monto,
+                        descripcion = desc
+                    )
                 )
-            )
+            }
         }
-        dao.insertMovimientos(movsToInsert)
+        if (movsToInsert.isNotEmpty()) {
+            dao.insertMovimientos(movsToInsert)
+        }
         Result.success(cuentaId)
     }
 
@@ -2251,59 +2397,143 @@ class AuraRepository(private val dao: AuraDao) {
         cuentaOrigenId: Long?,
         montoApartar: Double,
         mesContable: String
+    ): Result<Long> {
+        if (cuentaOrigenId == null || montoApartar <= 0.0) {
+            return Result.failure(Exception("Debes seleccionar una cuenta con fondos y un monto mayor a $0.00"))
+        }
+        return insertDestinoMultifuente(
+            duenoId = duenoId,
+            nombre = nombre,
+            icono = icono,
+            asignacionesPorCuenta = listOf(cuentaOrigenId to montoApartar),
+            mesContable = mesContable,
+            montoTotalEsperadoBase = null
+        )
+    }
+
+    suspend fun insertDestinoMultifuente(
+        duenoId: Long,
+        nombre: String,
+        icono: String,
+        asignacionesPorCuenta: List<Pair<Long, Double>>,
+        mesContable: String,
+        montoTotalEsperadoBase: Double? = null
     ): Result<Long> = withContext(Dispatchers.IO) {
         val trimmed = nombre.trim()
         if (trimmed.isBlank()) {
-            return@withContext Result.failure(Exception("El nombre del presupuesto no puede estar vacío"))
+            return@withContext Result.failure(Exception("El nombre del apartado no puede estar vacío"))
         }
-        if (cuentaOrigenId == null || montoApartar <= 0.0) {
-            return@withContext Result.failure(Exception("Debes seleccionar una cuenta con fondos y un monto mayor a $0.00"))
+        if (asignacionesPorCuenta.isEmpty()) {
+            return@withContext Result.failure(Exception("Debes seleccionar al menos una cuenta con fondos para el apartado."))
         }
-        requireCuentaHabilitada(cuentaOrigenId, "origen")?.let { return@withContext Result.failure(Exception(it)) }
         val existingDestinos = dao.getDestinosPorDueno(duenoId).first()
         if (existingDestinos.any { it.nombre.equals(trimmed, ignoreCase = true) }) {
-            return@withContext Result.failure(Exception("Este dueño ya tiene un presupuesto llamado '$trimmed'"))
+            return@withContext Result.failure(Exception("Este dueño ya tiene un apartado llamado '$trimmed'"))
         }
 
-        val allMovs = dao.getAllMovimientos().first()
-        val saldosCuentaDueno = calculateSaldos4D(allMovs)
-            .filter { it.cuentaId == cuentaOrigenId && it.duenoId == duenoId && it.saldo > 0.0 }
-        val totalDisponible = round(saldosCuentaDueno.sumOf { it.saldo } * 100.0) / 100.0
-        if (montoApartar > totalDisponible + 0.009) {
-            return@withContext Result.failure(
-                Exception("Fondos insuficientes del dueño en la cuenta seleccionada (disponible: $totalDisponible)")
-            )
+        val consolidated = linkedMapOf<Long, Double>()
+        for ((cuentaId, rawMonto) in asignacionesPorCuenta) {
+            if (rawMonto.isNaN() || !rawMonto.isFinite() || rawMonto <= 0.0) {
+                return@withContext Result.failure(Exception("Cada cuenta seleccionada debe aportar un monto mayor a $0.00."))
+            }
+            val rounded = round(rawMonto * 100.0) / 100.0
+            consolidated[cuentaId] = round(((consolidated[cuentaId] ?: 0.0) + rounded) * 100.0) / 100.0
         }
 
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
+
+        val config = dao.getSyncConfig().first()
+        val baseCurrency = config?.divisaBase ?: "MXN"
+        val paridadUsdMxn = (config?.paridadUsdMxn ?: 20.45).takeIf { it > 0.0 } ?: 20.45
+
+        val allMovs = dao.getAllMovimientos().first()
+        val allSaldos4D = calculateSaldos4D(allMovs)
+
+        val cuentaData = mutableMapOf<Long, Pair<CuentaEntity, List<Saldo4D>>>()
+        var sumaAsignadaBase = 0.0
+        var hasForeignCurrency = false
+
+        for ((cuentaId, montoCuenta) in consolidated) {
+            requireCuentaHabilitada(cuentaId, "origen")?.let { return@withContext Result.failure(Exception(it)) }
+            val cuenta = dao.getCuentaById(cuentaId)
+                ?: return@withContext Result.failure(Exception("Cuenta origen no encontrada"))
+
+            val saldoFisicoCuenta = round(allSaldos4D.filter { it.cuentaId == cuentaId }.sumOf { it.saldo } * 100.0) / 100.0
+            val saldoNetoDuenoEnCuenta = round(
+                allSaldos4D.filter { it.cuentaId == cuentaId && it.duenoId == duenoId }.sumOf { it.saldo } * 100.0
+            ) / 100.0
+            if (saldoFisicoCuenta <= 0.0 || saldoNetoDuenoEnCuenta <= 0.0) {
+                return@withContext Result.failure(
+                    Exception("La cuenta '${cuenta.nombre}' debe tener saldo disponible mayor a $0.00 para crear un apartado.")
+                )
+            }
+            val saldosCuentaDueno = allSaldos4D
+                .filter { it.cuentaId == cuentaId && it.duenoId == duenoId && it.saldo > 0.0 }
+            val totalDisponible = minOf(
+                saldoNetoDuenoEnCuenta,
+                round(saldosCuentaDueno.sumOf { it.saldo } * 100.0) / 100.0
+            )
+            if (montoCuenta > totalDisponible + 0.009) {
+                return@withContext Result.failure(
+                    Exception("Fondos insuficientes de este dueño en '${cuenta.nombre}' (disponible: $totalDisponible ${cuenta.moneda})")
+                )
+            }
+            if (cuenta.moneda != baseCurrency) hasForeignCurrency = true
+            sumaAsignadaBase += convertToBase(montoCuenta, cuenta.moneda, baseCurrency, paridadUsdMxn)
+            cuentaData[cuentaId] = cuenta to saldosCuentaDueno
+        }
+
+        if (montoTotalEsperadoBase != null) {
+            if (montoTotalEsperadoBase.isNaN() || !montoTotalEsperadoBase.isFinite() || montoTotalEsperadoBase <= 0.0) {
+                return@withContext Result.failure(Exception("El total del apartado debe ser mayor a $0.00"))
+            }
+            val tolerance = if (hasForeignCurrency) {
+                maxOf(0.02, round((paridadUsdMxn * 0.0055) * 100.0) / 100.0)
+            } else {
+                0.01
+            }
+            if (abs(sumaAsignadaBase - montoTotalEsperadoBase) > tolerance) {
+                val sumaRounded = round(sumaAsignadaBase * 100.0) / 100.0
+                val espRounded = round(montoTotalEsperadoBase * 100.0) / 100.0
+                return@withContext Result.failure(
+                    Exception("La suma de asignaciones ($sumaRounded $baseCurrency) no coincide con el total del apartado ($espRounded $baseCurrency).")
+                )
+            }
+        }
+
         ensurePeriodoAbierto(mesContable)
         val destId = dao.insertDestino(
             DestinoEntity(usuarioId = 1, duenoId = duenoId, nombre = trimmed, icono = icono, activo = true)
         )
 
         val generalIds = existingDestinos.filter { it.nombre.equals("General", ignoreCase = true) }.map { it.id }.toSet()
-        val ordenados = saldosCuentaDueno.sortedWith(
-            compareByDescending<Saldo4D> { it.destinoId in generalIds }.thenByDescending { it.saldo }
-        )
-
         val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-        var restante = round(montoApartar * 100.0) / 100.0
-        for (origen in ordenados) {
-            if (restante <= 0.0) break
-            if (origen.destinoId == destId) continue
-            val tomar = round(minOf(restante, origen.saldo) * 100.0) / 100.0
-            if (tomar > 0.0) {
-                reasignarPresupuesto(
-                    fecha = fecha,
-                    mesContable = mesContable,
-                    cuentaId = cuentaOrigenId,
-                    duenoId = duenoId,
-                    destinoOrigenId = origen.destinoId,
-                    destinoDestinoId = destId,
-                    monto = tomar,
-                    descripcion = "Asignación inicial al presupuesto $trimmed"
-                )
-                restante = round((restante - tomar) * 100.0) / 100.0
+        val opPadreId = if (consolidated.size > 1) "APT-${UUID.randomUUID()}" else null
+
+        for ((cuentaId, montoCuenta) in consolidated) {
+            val (cuenta, saldosCuentaDueno) = cuentaData.getValue(cuentaId)
+            val ordenados = saldosCuentaDueno.sortedWith(
+                compareByDescending<Saldo4D> { it.destinoId in generalIds }.thenByDescending { it.saldo }
+            )
+            var restante = round(montoCuenta * 100.0) / 100.0
+            for (origen in ordenados) {
+                if (restante <= 0.0) break
+                if (origen.destinoId == destId) continue
+                val tomar = round(minOf(restante, origen.saldo) * 100.0) / 100.0
+                if (tomar > 0.0) {
+                    reasignarPresupuesto(
+                        fecha = fecha,
+                        mesContable = mesContable,
+                        cuentaId = cuentaId,
+                        duenoId = duenoId,
+                        destinoOrigenId = origen.destinoId,
+                        destinoDestinoId = destId,
+                        monto = tomar,
+                        descripcion = "Asignación inicial al apartado $trimmed (${cuenta.nombre})",
+                        operacionPadreId = opPadreId
+                    )
+                    restante = round((restante - tomar) * 100.0) / 100.0
+                }
             }
         }
         Result.success(destId)
@@ -2317,13 +2547,13 @@ class AuraRepository(private val dao: AuraDao) {
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val trimmed = nombre.trim()
         if (trimmed.isBlank()) {
-            return@withContext Result.failure(Exception("El nombre del presupuesto no puede estar vacío"))
+            return@withContext Result.failure(Exception("El nombre del apartado no puede estar vacío"))
         }
         val current = dao.getDestinoById(destinoId)
-            ?: return@withContext Result.failure(Exception("Presupuesto no encontrado"))
+            ?: return@withContext Result.failure(Exception("Apartado no encontrado"))
         val existing = dao.getDestinosPorDueno(current.duenoId).first()
         if (existing.any { it.id != destinoId && it.nombre.equals(trimmed, ignoreCase = true) }) {
-            return@withContext Result.failure(Exception("Ya existe otro presupuesto llamado '$trimmed'"))
+            return@withContext Result.failure(Exception("Ya existe otro apartado llamado '$trimmed'"))
         }
         val oldNombre = current.nombre
         if (oldNombre != trimmed) {
@@ -2345,7 +2575,7 @@ class AuraRepository(private val dao: AuraDao) {
                     duenoDestinoId = current.duenoId,
                     destinoOrigenId = destinoId,
                     destinoDestinoId = destinoId,
-                    descripcion = "Cambio de nombre de presupuesto: '$oldNombre' → '$trimmed'"
+                    descripcion = "Cambio de nombre de apartado: '$oldNombre' → '$trimmed'"
                 )
             )
         }
@@ -2354,7 +2584,7 @@ class AuraRepository(private val dao: AuraDao) {
 
     suspend fun deleteDestino(destinoId: Long): Result<Unit> = withContext(Dispatchers.IO) {
         val current = dao.getDestinoById(destinoId)
-            ?: return@withContext Result.failure(Exception("Presupuesto no encontrado"))
+            ?: return@withContext Result.failure(Exception("Apartado no encontrado"))
 
         val pendingCompromisos = dao.getAllCompromisos().first().count {
             it.destinoId == destinoId && it.estado == "PENDIENTE"
@@ -2405,7 +2635,7 @@ class AuraRepository(private val dao: AuraDao) {
         }
 
         val current = dao.getDestinoById(destinoId)
-            ?: return@withContext Result.failure(Exception("Presupuesto no encontrado"))
+            ?: return@withContext Result.failure(Exception("Apartado no encontrado"))
 
         val allMovs = dao.getAllMovimientos().first()
         val saldosDestino = calculateSaldos4D(allMovs).filter { it.destinoId == destinoId && abs(it.saldo) > 0.0 }
@@ -2422,11 +2652,11 @@ class AuraRepository(private val dao: AuraDao) {
         when (mode) {
             DeleteResolutionMode.TRANSFER -> {
                 if (targetDestinoId == null || targetDestinoId == destinoId) {
-                    return@withContext Result.failure(Exception("Selecciona otro presupuesto destino válido para transferir el saldo."))
+                    return@withContext Result.failure(Exception("Selecciona otro apartado destino válido para transferir el saldo."))
                 }
                 val targetDestino = dao.getDestinoById(targetDestinoId)
                 if (targetDestino == null || !targetDestino.activo || targetDestino.duenoId != current.duenoId) {
-                    return@withContext Result.failure(Exception("El presupuesto destino debe pertenecer al mismo dueño y estar activo."))
+                    return@withContext Result.failure(Exception("El apartado destino debe pertenecer al mismo dueño y estar activo."))
                 }
 
                 for (s in saldosDestino) {
@@ -2449,7 +2679,7 @@ class AuraRepository(private val dao: AuraDao) {
                                 destinoDestinoId = targetDestinoId,
                                 mesDestino = s.mesOrigen,
                                 montoEntrada = montoAbs,
-                                descripcion = "Traspaso de presupuesto por eliminación de '${current.nombre}'"
+                                descripcion = "Traspaso de apartado por eliminación de '${current.nombre}'"
                             )
                         )
                     } else {
@@ -2469,7 +2699,7 @@ class AuraRepository(private val dao: AuraDao) {
                                 destinoDestinoId = destinoId,
                                 mesDestino = s.mesOrigen,
                                 montoEntrada = montoAbs,
-                                descripcion = "Ajuste de presupuesto por eliminación de '${current.nombre}'"
+                                descripcion = "Ajuste de apartado por eliminación de '${current.nombre}'"
                             )
                         )
                     }
@@ -2498,7 +2728,7 @@ class AuraRepository(private val dao: AuraDao) {
                             destinoOrigenId = destinoId,
                             mesOrigen = s.mesOrigen,
                             montoSalida = montoAbs,
-                            descripcion = "Baja definitiva al eliminar presupuesto '${current.nombre}'"
+                            descripcion = "Baja definitiva al eliminar apartado '${current.nombre}'"
                         )
                     } else {
                         MovimientoEntity(
@@ -2511,7 +2741,7 @@ class AuraRepository(private val dao: AuraDao) {
                             destinoDestinoId = destinoId,
                             mesDestino = s.mesOrigen,
                             montoEntrada = montoAbs,
-                            descripcion = "Ajuste de cierre al eliminar presupuesto '${current.nombre}'"
+                            descripcion = "Ajuste de cierre al eliminar apartado '${current.nombre}'"
                         )
                     }
                     dao.insertMovimiento(mov)
@@ -2537,6 +2767,26 @@ class AuraRepository(private val dao: AuraDao) {
         dao.insertCategoria(
             CategoriaEntity(usuarioId = 1, nombre = nombre, tipo = tipo, icono = icono, activa = true)
         )
+    }
+
+    suspend fun insertCategoriaSafe(nombre: String, tipo: String, icono: String): Result<Long> = withContext(Dispatchers.IO) {
+        val trimmed = nombre.trim()
+        if (trimmed.isBlank()) {
+            return@withContext Result.failure(Exception("El nombre de la categoría no puede estar vacío"))
+        }
+        val existing = dao.getAllCategoriasRaw().find { it.nombre.equals(trimmed, ignoreCase = true) }
+        if (existing != null) {
+            if (!existing.activa) {
+                val updated = existing.copy(activa = true, tipo = if (existing.tipo != tipo) "AMBOS" else existing.tipo, icono = icono)
+                dao.insertCategoria(updated)
+                return@withContext Result.success(existing.id)
+            }
+            return@withContext Result.failure(Exception("Ya existe una categoría llamada '$trimmed'"))
+        }
+        val id = dao.insertCategoria(
+            CategoriaEntity(usuarioId = 1, nombre = trimmed, tipo = tipo, icono = icono, activa = true)
+        )
+        Result.success(id)
     }
 
     suspend fun insertGastoFijo(
@@ -2612,7 +2862,7 @@ class AuraRepository(private val dao: AuraDao) {
 
         val sb = StringBuilder()
         sb.append("\uFEFF")
-        sb.append("ID,Fecha,Mes,Tipo,Categoría,Cuenta Origen,Dueño Origen,Presupuesto Origen,Monto Salida,Cuenta Destino,Dueño Destino,Presupuesto Destino,Monto Entrada,Tipo Cambio,Deuda Cruzada,Descripción\n")
+        sb.append("ID,Fecha,Mes,Tipo,Categoría,Cuenta Origen,Dueño Origen,Apartado Origen,Monto Salida,Cuenta Destino,Dueño Destino,Apartado Destino,Monto Entrada,Tipo Cambio,Deuda Cruzada,Descripción\n")
 
         for (m in movimientos) {
             val cat = categoriasMap[m.categoriaId]?.nombre ?: ""
@@ -3038,19 +3288,19 @@ class AuraRepository(private val dao: AuraDao) {
         for (i in 0 until destinosArr.length()) {
             val o = destinosArr.optJSONObject(i)
             if (o == null) {
-                errors.add("Presupuesto #$i no es un objeto válido.")
+                errors.add("Apartado #$i no es un objeto válido.")
                 continue
             }
             val id = o.optLong("id", 0L)
             val uId = o.optLong("usuarioId", 1L)
             val duenoId = o.optLong("duenoId", 0L)
             val nombre = o.optString("nombre", "").trim()
-            if (id <= 0L) errors.add("Presupuesto '$nombre' tiene ID inválido ($id).")
-            if (duenoId <= 0L) errors.add("Presupuesto '$nombre' no tiene duenoId válido.")
-            if (nombre.isBlank()) errors.add("Presupuesto ID $id tiene nombre vacío.")
-            if (!destinoIds.add(id)) errors.add("ID de presupuesto duplicado: $id.")
+            if (id <= 0L) errors.add("Apartado '$nombre' tiene ID inválido ($id).")
+            if (duenoId <= 0L) errors.add("Apartado '$nombre' no tiene duenoId válido.")
+            if (nombre.isBlank()) errors.add("Apartado ID $id tiene nombre vacío.")
+            if (!destinoIds.add(id)) errors.add("ID de apartado duplicado: $id.")
             if (!destinoNameKeys.add("$duenoId:${nombre.lowercase()}")) {
-                errors.add("Presupuesto duplicado '$nombre' para el mismo dueño ($duenoId).")
+                errors.add("Apartado duplicado '$nombre' para el mismo dueño ($duenoId).")
             }
             destinos.add(
                 DestinoEntity(
@@ -3280,19 +3530,19 @@ class AuraRepository(private val dao: AuraDao) {
         }
         destinos.forEach { d ->
             if (d.duenoId !in duenoIds) {
-                errors.add("El presupuesto '${d.nombre}' apunta a un dueño inexistente (ID ${d.duenoId}).")
+                errors.add("El apartado '${d.nombre}' apunta a un dueño inexistente (ID ${d.duenoId}).")
             }
         }
         gastosFijos.forEach { gf ->
             if (gf.cuentaSugeridaId !in cuentaIds) errors.add("Gasto fijo '${gf.nombre}' apunta a cuenta inexistente (${gf.cuentaSugeridaId}).")
             if (gf.duenoId !in duenoIds) errors.add("Gasto fijo '${gf.nombre}' apunta a dueño inexistente (${gf.duenoId}).")
-            if (gf.destinoId !in destinoIds) errors.add("Gasto fijo '${gf.nombre}' apunta a presupuesto inexistente (${gf.destinoId}).")
+            if (gf.destinoId !in destinoIds) errors.add("Gasto fijo '${gf.nombre}' apunta a apartado inexistente (${gf.destinoId}).")
             if (gf.categoriaId !in categoriaIds) errors.add("Gasto fijo '${gf.nombre}' apunta a categoría inexistente (${gf.categoriaId}).")
         }
         compromisos.forEach { comp ->
             if (comp.cuentaId !in cuentaIds) errors.add("Compromiso '${comp.nombre}' apunta a cuenta inexistente (${comp.cuentaId}).")
             if (comp.duenoId !in duenoIds) errors.add("Compromiso '${comp.nombre}' apunta a dueño inexistente (${comp.duenoId}).")
-            if (comp.destinoId !in destinoIds) errors.add("Compromiso '${comp.nombre}' apunta a presupuesto inexistente (${comp.destinoId}).")
+            if (comp.destinoId !in destinoIds) errors.add("Compromiso '${comp.nombre}' apunta a apartado inexistente (${comp.destinoId}).")
             if (comp.categoriaId !in categoriaIds) errors.add("Compromiso '${comp.nombre}' apunta a categoría inexistente (${comp.categoriaId}).")
             if (comp.gastoFijoId != null && comp.gastoFijoId !in gfIds) errors.add("Compromiso '${comp.nombre}' referencia gasto fijo inexistente (${comp.gastoFijoId}).")
             if (comp.movimientoId != null && comp.movimientoId !in movIds) errors.add("Compromiso '${comp.nombre}' referencia movimiento inexistente (${comp.movimientoId}).")
@@ -3305,8 +3555,8 @@ class AuraRepository(private val dao: AuraDao) {
             if (m.cuentaDestinoId != null && m.cuentaDestinoId !in cuentaIds) errors.add("Movimiento ID ${m.id} referencia cuenta destino inexistente (${m.cuentaDestinoId}).")
             if (m.duenoOrigenId != null && m.duenoOrigenId !in duenoIds) errors.add("Movimiento ID ${m.id} referencia dueño origen inexistente (${m.duenoOrigenId}).")
             if (m.duenoDestinoId != null && m.duenoDestinoId !in duenoIds) errors.add("Movimiento ID ${m.id} referencia dueño destino inexistente (${m.duenoDestinoId}).")
-            if (m.destinoOrigenId != null && m.destinoOrigenId !in destinoIds) errors.add("Movimiento ID ${m.id} referencia presupuesto origen inexistente (${m.destinoOrigenId}).")
-            if (m.destinoDestinoId != null && m.destinoDestinoId !in destinoIds) errors.add("Movimiento ID ${m.id} referencia presupuesto destino inexistente (${m.destinoDestinoId}).")
+            if (m.destinoOrigenId != null && m.destinoOrigenId !in destinoIds) errors.add("Movimiento ID ${m.id} referencia apartado origen inexistente (${m.destinoOrigenId}).")
+            if (m.destinoDestinoId != null && m.destinoDestinoId !in destinoIds) errors.add("Movimiento ID ${m.id} referencia apartado destino inexistente (${m.destinoDestinoId}).")
             if (m.categoriaId != null && m.categoriaId !in categoriaIds) errors.add("Movimiento ID ${m.id} referencia categoría inexistente (${m.categoriaId}).")
         }
 
@@ -3382,7 +3632,7 @@ class AuraRepository(private val dao: AuraDao) {
         BackupAuditResult(
             isValid = true,
             errors = emptyList(),
-            summary = "Respaldo auditado e importado correctamente: ${duenos.size} dueño(s), ${cuentas.size} cuenta(s), ${destinos.size} presupuesto(s) y ${movimientos.size} movimiento(s)."
+            summary = "Respaldo auditado e importado correctamente: ${duenos.size} dueño(s), ${cuentas.size} cuenta(s), ${destinos.size} apartado(s) y ${movimientos.size} movimiento(s)."
         )
     }
 }

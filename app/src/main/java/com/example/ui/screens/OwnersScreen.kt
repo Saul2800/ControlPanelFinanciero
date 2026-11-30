@@ -271,7 +271,7 @@ fun OwnersScreen(
                 EmptyStateCard(
                     icon = Icons.Default.Person,
                     title = "Sin dueños registrados",
-                    subtitle = "Crea un perfil de propietario para asociar tus cuentas bancarias, efectivo y presupuestos.",
+                    subtitle = "Crea un perfil de propietario para asociar tus cuentas bancarias, efectivo y apartados.",
                     actionLabel = "Crear Dueño",
                     onAction = { viewModel.openSheet(ActiveSheet.NUEVO_DUENO) }
                 )
@@ -334,7 +334,7 @@ fun OwnersScreen(
                         Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.weight(1f)) {
                             TabularMoneyText(
                                 amount = currentDueno.saldoFisicoTotal,
-                                color = TextPrimary,
+                                color = if (currentDueno.saldoFisicoTotal < 0.0) DebtAlertRed else TextPrimary,
                                 fontSize = 30,
                                 fontWeight = FontWeight.Bold,
                                 showDecimals = true
@@ -380,6 +380,7 @@ fun OwnersScreen(
                     }
                     if (ownerDebts.isNotEmpty()) {
                         val d = ownerDebts.first()
+                        val isSelfDebt = d.duenoDeudorId == d.duenoAcreedorId
                         val isDebtor = d.duenoDeudorId == currentDueno.dueno.id
                         Spacer(modifier = Modifier.height(12.dp))
                         Box(
@@ -395,10 +396,11 @@ fun OwnersScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    if (isDebtor)
-                                        "Debes a ${d.duenoAcreedorNombre}: ${maskedCurrency(d.montoPendiente)} $baseCurrency"
-                                    else
-                                        "${d.duenoDeudorNombre} te debe: ${maskedCurrency(d.montoPendiente)} $baseCurrency",
+                                    when {
+                                        isSelfDebt -> "Deuda propia pendiente: ${maskedCurrency(d.montoPendiente)} $baseCurrency"
+                                        isDebtor -> "Debes a ${d.duenoAcreedorNombre}: ${maskedCurrency(d.montoPendiente)} $baseCurrency"
+                                        else -> "${d.duenoDeudorNombre} te debe: ${maskedCurrency(d.montoPendiente)} $baseCurrency"
+                                    },
                                     color = PrimaryLime,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold,
@@ -573,6 +575,7 @@ fun OwnersScreen(
                                     val titleColor = if (isEnabled) TextPrimary else TextMuted
                                     val balanceColor = when {
                                         !isEnabled -> TextMuted
+                                        ownerBalance < 0.0 -> DebtAlertRed
                                         !isVisible -> TextSecondary
                                         else -> TextPrimary
                                     }
@@ -721,7 +724,7 @@ fun OwnersScreen(
                     EmptyStateCard(
                         icon = Icons.Default.AccountBalance,
                         title = "Primero crea una cuenta",
-                        subtitle = "Para asignar un presupuesto a ${currentDueno.dueno.nombre}, primero debes crear al menos una cuenta.",
+                        subtitle = "Para asignar un apartado a ${currentDueno.dueno.nombre}, primero debes crear al menos una cuenta.",
                         actionLabel = "Crear Cuenta",
                         onAction = { viewModel.openSheet(ActiveSheet.NUEVA_CUENTA) }
                     )
@@ -1179,7 +1182,11 @@ fun AccountDetailView(
                             Row(verticalAlignment = Alignment.Bottom) {
                                 TabularMoneyText(
                                     amount = cuenta.saldoFisico,
-                                    color = if (isEnabledAccount) TextPrimary else TextSecondary,
+                                    color = when {
+                                        !isEnabledAccount -> TextSecondary
+                                        cuenta.saldoFisico < 0.0 -> DebtAlertRed
+                                        else -> TextPrimary
+                                    },
                                     fontSize = 28,
                                     fontWeight = FontWeight.Bold
                                 )
