@@ -183,7 +183,7 @@ fun NewOwnerDialog(
                     Column {
                         Text("¿Bóveda de Ahorro?", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (hasRegularOwners) "Receptor automático de remanentes en cierres"
+                            if (hasRegularOwners) "Apartado manual para ahorros (no mueve dinero al cerrar mes)"
                             else "Crea al menos 1 dueño regular antes de habilitar bóveda",
                             color = TextMuted,
                             fontSize = 10.sp

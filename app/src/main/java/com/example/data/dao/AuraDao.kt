@@ -7,6 +7,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
 import com.example.data.model.ArqueoEntity
+import com.example.data.model.AuditLogEntity
 import com.example.data.model.CategoriaEntity
 import com.example.data.model.CompromisoMesEntity
 import com.example.data.model.CuentaEntity
@@ -117,11 +118,38 @@ interface AuraDao {
     @Query("SELECT * FROM categorias WHERE usuarioId = :usuarioId ORDER BY id ASC")
     suspend fun getAllCategoriasRaw(usuarioId: Long = 1): List<CategoriaEntity>
 
+    @Query("SELECT * FROM categorias WHERE id = :id LIMIT 1")
+    suspend fun getCategoriaById(id: Long): CategoriaEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategoria(categoria: CategoriaEntity): Long
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCategorias(categorias: List<CategoriaEntity>)
+
+    @Update
+    suspend fun updateCategoria(categoria: CategoriaEntity)
+
+    @Query("DELETE FROM categorias WHERE id = :id")
+    suspend fun deleteCategoriaById(id: Long)
+
+    @Query("SELECT COUNT(*) FROM movimientos WHERE categoriaId = :categoriaId")
+    suspend fun countMovimientosForCategoria(categoriaId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM gastos_fijos WHERE categoriaId = :categoriaId")
+    suspend fun countGastosFijosForCategoria(categoriaId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM compromisos_mes WHERE categoriaId = :categoriaId")
+    suspend fun countCompromisosForCategoria(categoriaId: Long): Int
+
+    @Query("UPDATE movimientos SET categoriaId = :targetCategoriaId WHERE categoriaId = :sourceCategoriaId")
+    suspend fun reassignMovimientosCategoria(sourceCategoriaId: Long, targetCategoriaId: Long)
+
+    @Query("UPDATE gastos_fijos SET categoriaId = :targetCategoriaId WHERE categoriaId = :sourceCategoriaId")
+    suspend fun reassignGastosFijosCategoria(sourceCategoriaId: Long, targetCategoriaId: Long)
+
+    @Query("UPDATE compromisos_mes SET categoriaId = :targetCategoriaId WHERE categoriaId = :sourceCategoriaId")
+    suspend fun reassignCompromisosCategoria(sourceCategoriaId: Long, targetCategoriaId: Long)
 
     // --- MOVIMIENTOS (LIBRO MAYOR) ---
     @Query("SELECT * FROM movimientos WHERE usuarioId = :usuarioId ORDER BY fechaOperacion DESC, id DESC")
@@ -152,6 +180,9 @@ interface AuraDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMovimientos(movimientos: List<MovimientoEntity>): List<Long>
 
+    @Update
+    suspend fun updateMovimiento(movimiento: MovimientoEntity)
+
     @Query("SELECT * FROM movimientos WHERE id = :id LIMIT 1")
     suspend fun getMovimientoById(id: Long): MovimientoEntity?
 
@@ -167,12 +198,18 @@ interface AuraDao {
     @Query("SELECT * FROM compromisos_mes WHERE movimientoId = :movimientoId LIMIT 1")
     suspend fun getCompromisoByMovimientoId(movimientoId: Long): CompromisoMesEntity?
 
+    @Query("SELECT * FROM compromisos_mes WHERE gastoFijoId = :gastoFijoId")
+    suspend fun getCompromisosByGastoFijoId(gastoFijoId: Long): List<CompromisoMesEntity>
+
     @Query("DELETE FROM arqueos WHERE id = :id")
     suspend fun deleteArqueoById(id: Long)
 
     // --- GASTOS FIJOS (PLANTILLAS) ---
     @Query("SELECT * FROM gastos_fijos WHERE usuarioId = :usuarioId ORDER BY diaVencimiento ASC")
     fun getGastosFijos(usuarioId: Long = 1): Flow<List<GastoFijoEntity>>
+
+    @Query("SELECT * FROM gastos_fijos WHERE id = :id LIMIT 1")
+    suspend fun getGastoFijoById(id: Long): GastoFijoEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGastoFijo(gastoFijo: GastoFijoEntity): Long
@@ -243,6 +280,22 @@ interface AuraDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSyncConfig(config: SyncConfigEntity)
 
+    // --- AUDITORÍA HISTÓRICA ---
+    @Query("SELECT * FROM audit_logs WHERE usuarioId = :usuarioId ORDER BY fechaHora DESC, id DESC")
+    fun getAuditLogs(usuarioId: Long = 1): Flow<List<AuditLogEntity>>
+
+    @Query("SELECT * FROM audit_logs WHERE usuarioId = :usuarioId ORDER BY fechaHora DESC, id DESC")
+    suspend fun getAllAuditLogsRaw(usuarioId: Long = 1): List<AuditLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAuditLog(log: AuditLogEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAuditLogs(logs: List<AuditLogEntity>)
+
+    @Query("DELETE FROM audit_logs")
+    suspend fun clearAuditLogs()
+
     // --- LIMPIEZA COMPLETA (PARA REINICIO) ---
     @Query("DELETE FROM movimientos")
     suspend fun clearMovimientos()
@@ -286,8 +339,10 @@ interface AuraDao {
         compromisos: List<CompromisoMesEntity>,
         arqueos: List<ArqueoEntity>,
         movimientos: List<MovimientoEntity>,
-        updatedSyncConfig: SyncConfigEntity
+        updatedSyncConfig: SyncConfigEntity,
+        auditLogs: List<AuditLogEntity> = emptyList()
     ) {
+        clearAuditLogs()
         clearMovimientos()
         clearCompromisos()
         clearGastosFijos()
@@ -309,6 +364,7 @@ interface AuraDao {
         if (compromisos.isNotEmpty()) insertCompromisosMes(compromisos)
         if (arqueos.isNotEmpty()) insertArqueos(arqueos)
         if (movimientos.isNotEmpty()) insertMovimientos(movimientos)
+        if (auditLogs.isNotEmpty()) insertAuditLogs(auditLogs)
         insertSyncConfig(updatedSyncConfig)
     }
 }

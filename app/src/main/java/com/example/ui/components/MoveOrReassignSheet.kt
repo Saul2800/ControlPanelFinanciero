@@ -62,6 +62,7 @@ import com.example.data.model.CategoriaEntity
 import com.example.data.model.CuentaResumen
 import com.example.data.model.DeudaRelacionDetalle
 import com.example.data.model.DuenoResumen
+import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.Saldo4D
 import com.example.data.model.belongsToOwner
@@ -88,6 +89,7 @@ fun MoveOrReassignSheet(
     paridadUsdMxn: Double,
     baseCurrency: String = "MXN",
     mesContable: String = getCurrentSystemMonth(),
+    periodos: List<PeriodoContableEntity> = emptyList(),
     initialTab: Int = 0,
     initialLoanMode: Int = 0,
     selectedDebtPair: Pair<Long, Long>? = null,
@@ -154,7 +156,9 @@ fun MoveOrReassignSheet(
 
     var amountValue by remember { mutableStateOf(TextFieldValue("")) }
     var concepto by remember { mutableStateOf("") }
-    var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
+    var selectedDate by remember(mesContable, periodos) {
+        mutableStateOf(defaultOpenDateForMes(mesContable, periodos))
+    }
     var loanDirty by remember { mutableStateOf(false) }
 
     val enabledCuentas = cuentas.filter { it.cuenta.habilitada }
@@ -367,6 +371,7 @@ fun MoveOrReassignSheet(
                 paridadUsdMxn = paridadUsdMxn,
                 baseCurrency = baseCurrency,
                 mesContable = mesContable,
+                periodos = periodos,
                 initialLoanMode = initialLoanMode,
                 selectedDebtPair = selectedDebtPair,
                 modifier = Modifier.weight(1f, fill = false),
@@ -558,6 +563,7 @@ fun MoveOrReassignSheet(
                 AuraDatePickerChip(
                     selectedDate = selectedDate,
                     onDateSelected = { selectedDate = it },
+                    periodos = periodos,
                     testTag = "move_date_selector"
                 )
             }

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Code
@@ -125,6 +126,7 @@ fun SettingsScreen(
     var showReminderDialog by remember { mutableStateOf(false) }
     var showCloseMonthStep1 by remember { mutableStateOf(false) }
     var showCloseMonthStep2 by remember { mutableStateOf(false) }
+    var pendingCloseTargetMes by remember(uiState.mesContable) { mutableStateOf(uiState.mesContable) }
     var confirmedIrreversible by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var showReloadDemoConfirmDialog by remember { mutableStateOf(false) }
@@ -133,6 +135,8 @@ fun SettingsScreen(
     val currentPeriodo = uiState.periodos.find { it.mesContable == uiState.mesContable }
     val periodoEstado = currentPeriodo?.estado ?: "ABIERTO"
     val isPeriodoCerrado = periodoEstado == "CERRADO"
+    val oldestOpenMonth = uiState.oldestOpenMonth
+    val hasEarlierOpenMonth = oldestOpenMonth != null && oldestOpenMonth < uiState.mesContable
     val nextMesNombre = formatMesNombre(shiftMesContable(uiState.mesContable, 1))
     val latestArqueoDiff = uiState.arqueos.firstOrNull()?.diferencia ?: 0.0
 
@@ -326,6 +330,38 @@ fun SettingsScreen(
                         colors = SwitchDefaults.colors(checkedThumbColor = OnPrimaryDark, checkedTrackColor = PrimaryLime)
                     )
                 }
+
+                // Catálogo de Categorías
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { viewModel.openSheet(ActiveSheet.ADMINISTRAR_CATEGORIAS) }
+                        .padding(vertical = 4.dp)
+                        .testTag("settings_manage_categories_btn"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Icon(Icons.Default.Category, contentDescription = null, tint = SecondarySky, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text("Catálogo de Categorías", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Crea, edita iconos o reasigna antes de eliminar", color = TextMuted, fontSize = 10.sp)
+                        }
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(ContainerHigh)
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${uiState.categorias.size} activas", color = PrimaryLime, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.Default.Edit, contentDescription = "Administrar categorías", tint = TextSecondary, modifier = Modifier.size(12.dp))
+                        }
+                    }
+                }
             }
         }
 
@@ -347,9 +383,9 @@ fun SettingsScreen(
                     Icon(Icons.Default.CalendarMonth, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(20.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
-                        Text("Cierre de Mes Contable", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        Text("Cerrar mes", color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            "Consolida remanentes hacia la bóveda de ahorro y prepara $nextMesNombre.",
+                            "Bloquea los movimientos de ${formatMesNombre(uiState.mesContable)} para evitar cambios y prepara $nextMesNombre. Tus saldos no se mueven.",
                             color = TextSecondary,
                             fontSize = 11.sp
                         )
@@ -380,18 +416,62 @@ fun SettingsScreen(
                     }
                 }
 
+                if (!isPeriodoCerrado && hasEarlierOpenMonth && oldestOpenMonth != null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(DebtAlertRed.copy(alpha = 0.14f))
+                            .border(1.dp, DebtAlertRed.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                            .padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Warning, contentDescription = null, tint = DebtAlertRed, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                "${formatMesNombre(oldestOpenMonth)} sigue abierto. Ciérralo antes de cerrar ${formatMesNombre(uiState.mesContable)}.",
+                                color = TextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                pendingCloseTargetMes = oldestOpenMonth
+                                showCloseMonthStep1 = true
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = PrimaryLime,
+                                contentColor = OnPrimaryDark
+                            ),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().height(40.dp).testTag("close_oldest_open_month_btn")
+                        ) {
+                            Text(
+                                "Cerrar ${formatMesNombre(oldestOpenMonth)} primero",
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                }
+
                 Text(
                     if (isPeriodoCerrado)
                         "Este mes está cerrado (${currentPeriodo?.fechaCierre ?: "Bloqueado"}). No se permiten cambios ni nuevos movimientos."
                     else
-                        "Cierre 100% manual e irreversible. El sistema te pedirá doble confirmación antes de bloquear el mes.",
+                        "Tus saldos quedan iguales; solo se bloquea la edición de este mes con doble confirmación.",
                     color = if (isPeriodoCerrado) SecondarySky else TextMuted,
                     fontSize = 10.sp
                 )
 
                 Button(
-                    onClick = { showCloseMonthStep1 = true },
-                    enabled = !isPeriodoCerrado,
+                    onClick = {
+                        pendingCloseTargetMes = uiState.mesContable
+                        showCloseMonthStep1 = true
+                    },
+                    enabled = !isPeriodoCerrado && !hasEarlierOpenMonth,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = ContainerHigh,
                         contentColor = TextPrimary,
@@ -405,6 +485,10 @@ fun SettingsScreen(
                         Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Mes Cerrado (Solo Lectura)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    } else if (hasEarlierOpenMonth && oldestOpenMonth != null) {
+                        Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cierra ${formatMesNombre(oldestOpenMonth)} primero", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     } else {
                         Text("Cerrar Mes (${formatMesNombre(uiState.mesContable)})", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                         Spacer(modifier = Modifier.width(6.dp))
@@ -412,7 +496,7 @@ fun SettingsScreen(
                     }
                 }
 
-                // Arqueos Generales Card
+                // Cuadrar Cuentas Card
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -427,9 +511,9 @@ fun SettingsScreen(
                         Icon(Icons.Default.FactCheck, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
-                            Text("Arqueos Generales (${uiState.arqueos.size})", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("Cuadrar Cuentas (${uiState.arqueos.size})", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Text(
-                                "Último diferencial: ${maskedCurrency(latestArqueoDiff)}",
+                                "Último ajuste al cuadrar: ${maskedCurrency(latestArqueoDiff)}",
                                 color = TextMuted,
                                 fontSize = 10.sp
                             )
@@ -828,15 +912,17 @@ fun SettingsScreen(
         )
     }
 
+    val targetNextMesNombre = formatMesNombre(shiftMesContable(pendingCloseTargetMes, 1))
+
     if (showCloseMonthStep1) {
         AlertDialog(
             onDismissRequest = { showCloseMonthStep1 = false },
             containerColor = BaseSurfaceDark,
             titleContentColor = TextPrimary,
             textContentColor = TextSecondary,
-            title = { Text("¿Cerrar ${formatMesNombre(uiState.mesContable)}?", fontWeight = FontWeight.Bold) },
+            title = { Text("¿Cerrar ${formatMesNombre(pendingCloseTargetMes)}?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Los saldos remanentes positivos del mes se transferirán a la Bóveda de Ahorro y se generarán los compromisos de $nextMesNombre.")
+                Text("Tus saldos en cuentas y apartados quedarán iguales, sin mover dinero. Se bloqueará este mes para evitar cambios y se prepararán los gastos fijos de $targetNextMesNombre.")
             },
             confirmButton = {
                 TextButton(
@@ -869,7 +955,7 @@ fun SettingsScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        "Una vez que cierres ${formatMesNombre(uiState.mesContable)}, ya NO podrás agregar, editar ni eliminar movimientos, cuentas ni arqueos en este mes.",
+                        "Una vez que cierres ${formatMesNombre(pendingCloseTargetMes)}, ya NO podrás agregar, editar ni eliminar movimientos ni cuadres de cuentas en este mes.",
                         color = TextSecondary,
                         fontSize = 13.sp
                     )
@@ -905,7 +991,7 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        viewModel.cerrarMesContable()
+                        viewModel.cerrarMesContable(pendingCloseTargetMes)
                         showCloseMonthStep2 = false
                     },
                     enabled = confirmedIrreversible,

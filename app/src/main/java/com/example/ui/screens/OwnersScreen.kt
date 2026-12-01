@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -45,6 +47,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -64,6 +67,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.AuditLogEntity
 import com.example.data.model.CuentaResumen
 import com.example.data.model.MovimientoEntity
 import com.example.data.repository.DeleteResolutionMode
@@ -141,7 +145,8 @@ fun OwnersScreen(
                     viewModel.toggleCuentaHabilitada(cuenta.cuenta.id, habilitada)
                 },
                 onRefresh = { viewModel.pullToRefresh() },
-                onCancelMovement = { id -> viewModel.cancelarMovimiento(id) }
+                onCancelMovement = { id -> viewModel.cancelarMovimiento(id) },
+                onEditMovement = { mov -> viewModel.openEditMovimiento(mov) }
             )
             return
         } else {
@@ -158,6 +163,8 @@ fun OwnersScreen(
     var presupuestosSectionY by remember { mutableIntStateOf(0) }
     var showDeleteOwnerConfirm by remember { mutableStateOf(false) }
     var selectedMovementForDetail by remember { mutableStateOf<MovimientoEntity?>(null) }
+    var selectedAuditLogForDetail by remember { mutableStateOf<AuditLogEntity?>(null) }
+    var ownerHistoryFilter by remember { mutableStateOf("TODO") } // "TODO" | "MOVIMIENTOS" | "CAMBIOS"
 
     LaunchedEffect(currentDueno?.dueno?.id, uiState.duenos.size) {
         val idx = uiState.duenos.indexOfFirst { it.dueno.id == currentDueno?.dueno?.id }
@@ -820,10 +827,49 @@ fun OwnersScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Historial de Carlos
-            val ownerHistory = uiState.movimientos.filter {
-                it.duenoOrigenId == currentDueno.dueno.id || it.duenoDestinoId == currentDueno.dueno.id
-            }.take(10)
+            // Historial mixto (Movimientos + Registro Histórico de Auditoría)
+            val ownerId = currentDueno.dueno.id
+            val ownerMovements = uiState.movimientos.filter {
+                (it.duenoOrigenId == ownerId || it.duenoDestinoId == ownerId) &&
+                    it.tipoMovimiento != "CAMBIO_NOMBRE"
+            }
+            val ownerAuditLogs = uiState.auditLogs.filter { log ->
+                log.duenoPrincipalId == ownerId ||
+                    log.duenoSecundarioId == ownerId ||
+                    (log.duenoPrincipalId == null && log.entidadTipo == "CATEGORIA")
+            }
+
+            val timelineEntries = remember(ownerMovements, ownerAuditLogs, ownerHistoryFilter) {
+                val movEntries = if (ownerHistoryFilter == "CAMBIOS") {
+                    emptyList()
+                } else {
+                    ownerMovements.map { m ->
+                        val timePart = if (m.creadoEn.length >= 19) m.creadoEn.substring(10) else " 12:00:00"
+                        OwnerTimelineEntry.MovementEntry(
+                            movimiento = m,
+                            sortTime = "${m.fechaOperacion}$timePart",
+                            tieId = m.id
+                        )
+                    }
+                }
+                val auditEntries = if (ownerHistoryFilter == "MOVIMIENTOS") {
+                    emptyList()
+                } else {
+                    ownerAuditLogs.map { log ->
+                        OwnerTimelineEntry.AuditEntry(
+                            audit = log,
+                            sortTime = log.fechaHora.ifBlank { "${log.fechaDia} 00:00:00" },
+                            tieId = log.id
+                        )
+                    }
+                }
+                (movEntries + auditEntries)
+                    .sortedWith(
+                        compareByDescending<OwnerTimelineEntry> { it.sortTime }
+                            .thenByDescending { it.tieId }
+                    )
+                    .take(25)
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -840,71 +886,225 @@ fun OwnersScreen(
                         fontWeight = FontWeight.Bold
                     )
                 }
-                Text("${ownerHistory.size} recientes", color = TextMuted, fontSize = 11.sp)
+                Text("${timelineEntries.size} recientes", color = TextMuted, fontSize = 11.sp)
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Filter Chips: Todo / Movimientos / Cambios
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item {
+                    val isSel = ownerHistoryFilter == "TODO"
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isSel) PrimaryLime else ContainerHigh)
+                            .clickable { ownerHistoryFilter = "TODO" }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("owner_history_filter_all")
+                    ) {
+                        Text(
+                            "Todo (${ownerMovements.size + ownerAuditLogs.size})",
+                            color = if (isSel) OnPrimaryDark else TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                item {
+                    val isSel = ownerHistoryFilter == "MOVIMIENTOS"
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isSel) PrimaryLime else ContainerHigh)
+                            .clickable { ownerHistoryFilter = "MOVIMIENTOS" }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("owner_history_filter_movements")
+                    ) {
+                        Text(
+                            "Movimientos (${ownerMovements.size})",
+                            color = if (isSel) OnPrimaryDark else TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                item {
+                    val isSel = ownerHistoryFilter == "CAMBIOS"
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isSel) PrimaryLime else ContainerHigh)
+                            .clickable { ownerHistoryFilter = "CAMBIOS" }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .testTag("owner_history_filter_changes")
+                    ) {
+                        Text(
+                            "Cambios (${ownerAuditLogs.size})",
+                            color = if (isSel) OnPrimaryDark else TextSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            if (ownerHistory.isEmpty()) {
+            if (timelineEntries.isEmpty()) {
                 EmptyStateCard(
                     icon = Icons.Default.History,
                     title = "Sin historial para ${currentDueno.dueno.nombre}",
-                    subtitle = "Los movimientos y préstamos registrados aparecerán aquí."
+                    subtitle = "Los movimientos, ediciones y cambios de auditoría aparecerán aquí."
                 )
             } else {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ownerHistory.forEach { m ->
-                        val isSalida = m.duenoOrigenId == currentDueno.dueno.id && m.duenoDestinoId != currentDueno.dueno.id
-                        val amountVal = if (isSalida) -(m.montoSalida ?: 0.0) else (m.montoEntrada ?: m.montoSalida ?: 0.0)
+                    timelineEntries.forEach { entry ->
+                        when (entry) {
+                            is OwnerTimelineEntry.MovementEntry -> {
+                                val m = entry.movimiento
+                                val isSalida = m.duenoOrigenId == currentDueno.dueno.id && m.duenoDestinoId != currentDueno.dueno.id
+                                val amountVal = if (isSalida) -(m.montoSalida ?: 0.0) else (m.montoEntrada ?: m.montoSalida ?: 0.0)
 
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(CardCerulean)
-                                .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
-                                .clickable { selectedMovementForDetail = m }
-                                .padding(12.dp)
-                                .testTag("owner_history_movement_${m.id}")
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        m.descripcion.ifBlank { m.tipoMovimiento },
-                                        color = TextPrimary,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        "${m.fechaOperacion} • ${m.tipoMovimiento}",
-                                        color = SecondarySky,
-                                        fontSize = 11.sp
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        maskedCurrency(amountVal, includeSign = true),
-                                        color = if (amountVal < 0) DebtAlertRed else PrimaryLime,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    IconButton(
-                                        onClick = { selectedMovementForDetail = m },
-                                        modifier = Modifier.size(28.dp).testTag("cancel_movement_icon_${m.id}")
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(CardCerulean)
+                                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                                        .clickable { selectedMovementForDetail = m }
+                                        .padding(12.dp)
+                                        .testTag("owner_history_movement_${m.id}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            Icons.Default.Undo,
-                                            contentDescription = "Cancelar movimiento",
-                                            tint = TextSecondary,
-                                            modifier = Modifier.size(16.dp)
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                m.descripcion.ifBlank { m.tipoMovimiento },
+                                                color = TextPrimary,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Text(
+                                                "${m.fechaOperacion} • ${m.tipoMovimiento}",
+                                                color = SecondarySky,
+                                                fontSize = 11.sp
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                maskedCurrency(amountVal, includeSign = true),
+                                                color = if (amountVal < 0) DebtAlertRed else PrimaryLime,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            IconButton(
+                                                onClick = { selectedMovementForDetail = m },
+                                                modifier = Modifier.size(28.dp).testTag("cancel_movement_icon_${m.id}")
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Undo,
+                                                    contentDescription = "Ver detalle o revertir movimiento",
+                                                    tint = TextSecondary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            is OwnerTimelineEntry.AuditEntry -> {
+                                val log = entry.audit
+                                val badgeColor = when (log.accion) {
+                                    "ELIMINADO", "CANCELADO" -> DebtAlertRed
+                                    "EDITADO" -> SecondarySky
+                                    else -> PrimaryLime
+                                }
+                                val entityLabel = when (log.entidadTipo) {
+                                    "MOVIMIENTO" -> "Movimiento"
+                                    "CUENTA" -> "Cuenta"
+                                    "APARTADO" -> "Apartado"
+                                    "DUENO" -> "Dueño"
+                                    "CATEGORIA" -> "Categoría"
+                                    "GASTO_FIJO" -> "Gasto Fijo"
+                                    else -> log.entidadTipo
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(ContainerHigh)
+                                        .border(1.dp, badgeColor.copy(alpha = 0.25f), RoundedCornerShape(12.dp))
+                                        .clickable { selectedAuditLogForDetail = log }
+                                        .padding(12.dp)
+                                        .testTag("owner_audit_log_${log.id}")
+                                ) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                        .background(badgeColor.copy(alpha = 0.18f))
+                                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                ) {
+                                                    Text(
+                                                        log.accion,
+                                                        color = badgeColor,
+                                                        fontSize = 9.sp,
+                                                        fontWeight = FontWeight.Bold
+                                                    )
+                                                }
+                                                Text(
+                                                    entityLabel,
+                                                    color = TextMuted,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                if (log.huboDobleConfirmacion) {
+                                                    Icon(
+                                                        Icons.Default.Verified,
+                                                        contentDescription = "Autorizado con doble confirmación",
+                                                        tint = DebtAlertRed,
+                                                        modifier = Modifier.size(13.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                log.fechaHora.take(16),
+                                                color = TextMuted,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        Text(
+                                            log.titulo,
+                                            color = TextPrimary,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold
                                         )
+                                        if (log.resumenCambio.isNotBlank()) {
+                                            Text(
+                                                log.resumenCambio,
+                                                color = TextSecondary,
+                                                fontSize = 11.sp,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -923,10 +1123,133 @@ fun OwnersScreen(
             presupuestos = uiState.presupuestos,
             categorias = uiState.categorias,
             baseCurrency = baseCurrency,
+            periodos = uiState.periodos,
             onDismiss = { selectedMovementForDetail = null },
-            onCancelMovement = { id -> viewModel.cancelarMovimiento(id) }
+            onCancelMovement = { id -> viewModel.cancelarMovimiento(id) },
+            onEditMovement = { m -> viewModel.openEditMovimiento(m) }
         )
     }
+
+    selectedAuditLogForDetail?.let { log ->
+        AuditLogDetailDialog(
+            auditLog = log,
+            onDismiss = { selectedAuditLogForDetail = null }
+        )
+    }
+}
+
+private sealed interface OwnerTimelineEntry {
+    val sortTime: String
+    val tieId: Long
+
+    data class MovementEntry(
+        val movimiento: MovimientoEntity,
+        override val sortTime: String,
+        override val tieId: Long
+    ) : OwnerTimelineEntry
+
+    data class AuditEntry(
+        val audit: AuditLogEntity,
+        override val sortTime: String,
+        override val tieId: Long
+    ) : OwnerTimelineEntry
+}
+
+@Composable
+private fun AuditLogDetailDialog(
+    auditLog: AuditLogEntity,
+    onDismiss: () -> Unit
+) {
+    val badgeColor = when (auditLog.accion) {
+        "ELIMINADO", "CANCELADO" -> DebtAlertRed
+        "EDITADO" -> SecondarySky
+        else -> PrimaryLime
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = CardCerulean,
+        titleContentColor = TextPrimary,
+        textContentColor = TextSecondary,
+        modifier = Modifier.testTag("audit_log_detail_dialog"),
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(badgeColor.copy(alpha = 0.2f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(auditLog.accion, color = badgeColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Text(auditLog.entidadTipo, color = TextMuted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Text(auditLog.titulo, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = TextPrimary)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Fecha y hora: ${auditLog.fechaHora}", color = TextMuted, fontSize = 11.sp)
+                if (auditLog.resumenCambio.isNotBlank()) {
+                    Text(auditLog.resumenCambio, color = TextPrimary, fontSize = 13.sp)
+                }
+                if (!auditLog.valorAnterior.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ContainerHigh)
+                            .padding(10.dp)
+                    ) {
+                        Column {
+                            Text("VALOR ANTERIOR", color = TextMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(auditLog.valorAnterior, color = TextSecondary, fontSize = 12.sp)
+                        }
+                    }
+                }
+                if (!auditLog.valorNuevo.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ContainerHigh)
+                            .padding(10.dp)
+                    ) {
+                        Column {
+                            Text("VALOR NUEVO", color = PrimaryLime, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(auditLog.valorNuevo, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                if (auditLog.huboDobleConfirmacion) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(DebtAlertRed.copy(alpha = 0.14f))
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            "Autorizado con doble confirmación permitiendo saldo negativo.",
+                            color = DebtAlertRed,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cerrar", color = PrimaryLime, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -950,7 +1273,8 @@ fun AccountDetailView(
     onTogglePrivacy: () -> Unit = {},
     onToggleHabilitada: (Boolean) -> Unit = {},
     onRefresh: () -> Unit = {},
-    onCancelMovement: (Long) -> Unit = {}
+    onCancelMovement: (Long) -> Unit = {},
+    onEditMovement: (MovimientoEntity) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -1407,8 +1731,10 @@ fun AccountDetailView(
             presupuestos = uiState.presupuestos,
             categorias = uiState.categorias,
             baseCurrency = uiState.syncConfig?.divisaBase ?: "MXN",
+            periodos = uiState.periodos,
             onDismiss = { selectedMovementForDetail = null },
-            onCancelMovement = onCancelMovement
+            onCancelMovement = onCancelMovement,
+            onEditMovement = onEditMovement
         )
     }
 }

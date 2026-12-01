@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CategoriaEntity
 import com.example.data.model.CuentaResumen
 import com.example.data.model.DuenoResumen
+import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.belongsToOwner
 import com.example.ui.theme.BaseSurfaceDark
@@ -87,6 +88,7 @@ fun RegisterIncomeSheet(
     presupuestos: List<PresupuestoResumen>,
     categorias: List<CategoriaEntity>,
     mesContable: String = getCurrentSystemMonth(),
+    periodos: List<PeriodoContableEntity> = emptyList(),
     onDismiss: () -> Unit,
     onOpenNewBudget: () -> Unit,
     onSubmit: (
@@ -115,7 +117,9 @@ fun RegisterIncomeSheet(
         mutableStateOf(incomeCats.firstOrNull()?.id ?: 0L)
     }
 
-    var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
+    var selectedDate by remember(mesContable, periodos) {
+        mutableStateOf(defaultOpenDateForMes(mesContable, periodos))
+    }
     var showInlineNewCategory by remember { mutableStateOf(false) }
 
     var showCuentaMenu by remember { mutableStateOf(false) }
@@ -596,6 +600,7 @@ fun RegisterIncomeSheet(
             AuraDatePickerChip(
                 selectedDate = selectedDate,
                 onDateSelected = { selectedDate = it },
+                periodos = periodos,
                 testTag = "income_date_selector"
             )
         }

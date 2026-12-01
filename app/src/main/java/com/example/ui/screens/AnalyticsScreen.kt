@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,14 +38,18 @@ import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -67,11 +73,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.MovimientoEntity
+import com.example.data.model.belongsToOwner
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.FormatCurrency
 import com.example.ui.components.PrivacyEyeButton
 import com.example.ui.components.TabularMoneyText
 import com.example.ui.components.formatMesNombre
+import com.example.ui.components.getAuraIcon
 import com.example.ui.components.getCurrentSystemMonth
 import com.example.ui.components.getSelectableMonths
 import com.example.ui.components.maskedCurrency
@@ -101,9 +109,9 @@ fun AnalyticsScreen(
     val scrollState = rememberScrollState()
     var distTab by remember { mutableIntStateOf(0) } // 0 = Presupuestos, 1 = Categorías
 
-    var filterDuenoId by remember { mutableStateOf<Long?>(null) }
-    var filterCuentaId by remember { mutableStateOf<Long?>(null) }
-    var filterPresupuestoId by remember { mutableStateOf<Long?>(null) }
+    var selectedDuenoIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectedCuentaIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var selectedPresupuestoIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
 
     var showMonthMenu by remember { mutableStateOf(false) }
     var showDuenoMenu by remember { mutableStateOf(false) }
@@ -118,9 +126,65 @@ fun AnalyticsScreen(
     val presupuestosMap = remember(uiState.presupuestos) { uiState.presupuestos.associateBy { it.destino.id } }
     val categoriasMap = remember(uiState.categorias) { uiState.categorias.associateBy { it.id } }
 
-    val activeFilterDuenoId = filterDuenoId?.takeIf { duenosMap.containsKey(it) }
-    val activeFilterCuentaId = filterCuentaId?.takeIf { cuentasMap.containsKey(it) }
-    val activeFilterPresupuestoId = filterPresupuestoId?.takeIf { presupuestosMap.containsKey(it) }
+    // 1. Dueños: all available from uiState
+    val availableDuenos = remember(uiState.duenos) { uiState.duenos }
+    val activeSelectedDuenoIds = remember(selectedDuenoIds, duenosMap) {
+        selectedDuenoIds.filter { duenosMap.containsKey(it) }.toSet()
+    }
+
+    // 2. Cuentas: responsive to activeSelectedDuenoIds
+    val availableCuentas = remember(uiState.cuentas, activeSelectedDuenoIds) {
+        if (activeSelectedDuenoIds.isEmpty()) {
+            uiState.cuentas
+        } else {
+            uiState.cuentas.filter { c ->
+                activeSelectedDuenoIds.any { dId -> c.belongsToOwner(dId) }
+            }
+        }
+    }
+    // Auto-prune cuentas if no longer available in the active owner selection
+    LaunchedEffect(availableCuentas) {
+        val validCuentaIds = availableCuentas.map { it.cuenta.id }.toSet()
+        val pruned = selectedCuentaIds.filter { it in validCuentaIds }.toSet()
+        if (pruned != selectedCuentaIds) {
+            selectedCuentaIds = pruned
+        }
+    }
+    val activeSelectedCuentaIds = remember(selectedCuentaIds, availableCuentas) {
+        val validCuentaIds = availableCuentas.map { it.cuenta.id }.toSet()
+        selectedCuentaIds.filter { it in validCuentaIds }.toSet()
+    }
+
+    // 3. Apartados: responsive to activeSelectedDuenoIds, or to owners of activeSelectedCuentaIds
+    val availablePresupuestos = remember(uiState.presupuestos, uiState.cuentas, activeSelectedDuenoIds, activeSelectedCuentaIds) {
+        if (activeSelectedDuenoIds.isNotEmpty()) {
+            uiState.presupuestos.filter { it.destino.duenoId in activeSelectedDuenoIds }
+        } else if (activeSelectedCuentaIds.isNotEmpty()) {
+            val accountOwnerIds = uiState.cuentas
+                .filter { it.cuenta.id in activeSelectedCuentaIds }
+                .flatMap { it.desglosePorDueno.keys + listOfNotNull(it.cuenta.duenoPrincipalId) }
+                .toSet()
+            if (accountOwnerIds.isNotEmpty()) {
+                uiState.presupuestos.filter { it.destino.duenoId in accountOwnerIds }
+            } else {
+                uiState.presupuestos
+            }
+        } else {
+            uiState.presupuestos
+        }
+    }
+    // Auto-prune apartados if no longer available in the active hierarchy
+    LaunchedEffect(availablePresupuestos) {
+        val validPresIds = availablePresupuestos.map { it.destino.id }.toSet()
+        val pruned = selectedPresupuestoIds.filter { it in validPresIds }.toSet()
+        if (pruned != selectedPresupuestoIds) {
+            selectedPresupuestoIds = pruned
+        }
+    }
+    val activeSelectedPresupuestoIds = remember(selectedPresupuestoIds, availablePresupuestos) {
+        val validPresIds = availablePresupuestos.map { it.destino.id }.toSet()
+        selectedPresupuestoIds.filter { it in validPresIds }.toSet()
+    }
 
     val currentSysMonth = getCurrentSystemMonth()
     val selectableMonthsDesc = remember(uiState.periodos, uiState.movimientos, currentSysMonth) {
@@ -136,24 +200,24 @@ fun AnalyticsScreen(
     }
 
     fun matchesFilter(m: MovimientoEntity): Boolean {
-        val ownerMatch = activeFilterDuenoId == null ||
-            m.duenoOrigenId == activeFilterDuenoId ||
-            m.duenoDestinoId == activeFilterDuenoId
-        val accountMatch = activeFilterCuentaId == null ||
-            m.cuentaOrigenId == activeFilterCuentaId ||
-            m.cuentaDestinoId == activeFilterCuentaId
-        val budgetMatch = activeFilterPresupuestoId == null ||
-            m.destinoOrigenId == activeFilterPresupuestoId ||
-            m.destinoDestinoId == activeFilterPresupuestoId
+        val ownerMatch = activeSelectedDuenoIds.isEmpty() ||
+            (m.duenoOrigenId != null && m.duenoOrigenId in activeSelectedDuenoIds) ||
+            (m.duenoDestinoId != null && m.duenoDestinoId in activeSelectedDuenoIds)
+        val accountMatch = activeSelectedCuentaIds.isEmpty() ||
+            (m.cuentaOrigenId != null && m.cuentaOrigenId in activeSelectedCuentaIds) ||
+            (m.cuentaDestinoId != null && m.cuentaDestinoId in activeSelectedCuentaIds)
+        val budgetMatch = activeSelectedPresupuestoIds.isEmpty() ||
+            (m.destinoOrigenId != null && m.destinoOrigenId in activeSelectedPresupuestoIds) ||
+            (m.destinoDestinoId != null && m.destinoDestinoId in activeSelectedPresupuestoIds)
         return ownerMatch && accountMatch && budgetMatch
     }
 
-    val movsMes = remember(uiState.movimientos, uiState.mesContable, activeFilterDuenoId, activeFilterCuentaId, activeFilterPresupuestoId) {
+    val movsMes = remember(uiState.movimientos, uiState.mesContable, activeSelectedDuenoIds, activeSelectedCuentaIds, activeSelectedPresupuestoIds) {
         uiState.movimientos.filter { it.mesContable == uiState.mesContable && matchesFilter(it) }
     }
 
     val prevMes = remember(uiState.mesContable) { shiftMesContable(uiState.mesContable, -1) }
-    val movsPrevMes = remember(uiState.movimientos, prevMes, activeFilterDuenoId, activeFilterCuentaId, activeFilterPresupuestoId) {
+    val movsPrevMes = remember(uiState.movimientos, prevMes, activeSelectedDuenoIds, activeSelectedCuentaIds, activeSelectedPresupuestoIds) {
         uiState.movimientos.filter { it.mesContable == prevMes && matchesFilter(it) }
     }
 
@@ -187,9 +251,9 @@ fun AnalyticsScreen(
         uiState.movimientos,
         cuentasEntityMap,
         uiState.mesContable,
-        activeFilterDuenoId,
-        activeFilterCuentaId,
-        activeFilterPresupuestoId,
+        activeSelectedDuenoIds,
+        activeSelectedCuentaIds,
+        activeSelectedPresupuestoIds,
         paridad,
         baseCurrency
     ) {
@@ -197,9 +261,9 @@ fun AnalyticsScreen(
             movimientos = uiState.movimientos,
             cuentasMap = cuentasEntityMap,
             hastaMes = uiState.mesContable,
-            filterDuenoId = activeFilterDuenoId,
-            filterCuentaId = activeFilterCuentaId,
-            filterPresupuestoId = activeFilterPresupuestoId,
+            filterDuenoIds = activeSelectedDuenoIds.ifEmpty { null },
+            filterCuentaIds = activeSelectedCuentaIds.ifEmpty { null },
+            filterPresupuestoIds = activeSelectedPresupuestoIds.ifEmpty { null },
             paridadUsdMxn = paridad,
             baseCurrency = baseCurrency
         )
@@ -209,9 +273,9 @@ fun AnalyticsScreen(
         uiState.movimientos,
         cuentasEntityMap,
         uiState.mesContable,
-        activeFilterDuenoId,
-        activeFilterCuentaId,
-        activeFilterPresupuestoId,
+        activeSelectedDuenoIds,
+        activeSelectedCuentaIds,
+        activeSelectedPresupuestoIds,
         paridad,
         baseCurrency
     ) {
@@ -219,9 +283,9 @@ fun AnalyticsScreen(
             movimientos = uiState.movimientos,
             cuentasMap = cuentasEntityMap,
             mesContable = uiState.mesContable,
-            filterDuenoId = activeFilterDuenoId,
-            filterCuentaId = activeFilterCuentaId,
-            filterPresupuestoId = activeFilterPresupuestoId,
+            filterDuenoIds = activeSelectedDuenoIds.ifEmpty { null },
+            filterCuentaIds = activeSelectedCuentaIds.ifEmpty { null },
+            filterPresupuestoIds = activeSelectedPresupuestoIds.ifEmpty { null },
             paridadUsdMxn = paridad,
             baseCurrency = baseCurrency
         )
@@ -252,9 +316,9 @@ fun AnalyticsScreen(
         }
     }
 
-    val regularDuenos = remember(uiState.duenos, activeFilterDuenoId) {
+    val regularDuenos = remember(uiState.duenos, activeSelectedDuenoIds) {
         val base = uiState.duenos.filter { !it.dueno.esFondoAhorro }.ifEmpty { uiState.duenos }
-        if (activeFilterDuenoId != null) base.filter { it.dueno.id == activeFilterDuenoId } else base
+        if (activeSelectedDuenoIds.isNotEmpty()) base.filter { it.dueno.id in activeSelectedDuenoIds } else base
     }
 
     val liquidacionesMes = remember(uiState.movimientos, uiState.mesContable, paridad) {
@@ -393,19 +457,26 @@ fun AnalyticsScreen(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Filtro Dueño
+            val isDueñoFiltered = activeSelectedDuenoIds.isNotEmpty()
+            val dueñoLabel = when {
+                activeSelectedDuenoIds.isEmpty() -> "Todos"
+                activeSelectedDuenoIds.size == 1 -> duenosMap[activeSelectedDuenoIds.first()]?.dueno?.nombre ?: "1 dueño"
+                else -> "${activeSelectedDuenoIds.size} dueños"
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (activeFilterDuenoId != null) PrimaryLime.copy(alpha = 0.2f) else CardCerulean)
+                    .background(if (isDueñoFiltered) PrimaryLime.copy(alpha = 0.2f) else CardCerulean)
+                    .then(if (isDueñoFiltered) Modifier.border(1.dp, PrimaryLime.copy(alpha = 0.5f), RoundedCornerShape(8.dp)) else Modifier)
                     .clickable { showDuenoMenu = true }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                    .testTag("analytics_filter_dueno"),
                 contentAlignment = Alignment.Center
             ) {
-                val duenoLabel = activeFilterDuenoId?.let { duenosMap[it]?.dueno?.nombre } ?: "Todos"
                 Text(
-                    "DUEÑO: $duenoLabel",
-                    color = if (activeFilterDuenoId != null) PrimaryLime else SecondarySky,
+                    "DUEÑO: $dueñoLabel ▾",
+                    color = if (isDueñoFiltered) PrimaryLime else SecondarySky,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -414,42 +485,164 @@ fun AnalyticsScreen(
                 DropdownMenu(
                     expanded = showDuenoMenu,
                     onDismissRequest = { showDuenoMenu = false },
-                    modifier = Modifier.background(ContainerHigh)
+                    modifier = Modifier
+                        .background(ContainerHigh)
+                        .widthIn(min = 220.dp, max = 300.dp)
                 ) {
+                    val isAllDuenos = activeSelectedDuenoIds.isEmpty() || activeSelectedDuenoIds.size == availableDuenos.size
+                    // "Todos los dueños" item
                     DropdownMenuItem(
-                        text = { Text("Todos los dueños", color = TextPrimary) },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Checkbox(
+                                    checked = isAllDuenos,
+                                    onCheckedChange = {
+                                        selectedDuenoIds = emptySet()
+                                    },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = PrimaryLime,
+                                        checkmarkColor = OnPrimaryDark,
+                                        uncheckedColor = TextMuted
+                                    )
+                                )
+                                Column {
+                                    Text(
+                                        "Todos los dueños",
+                                        color = if (isAllDuenos) PrimaryLime else TextPrimary,
+                                        fontWeight = if (isAllDuenos) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        "${availableDuenos.size} dueños",
+                                        color = TextMuted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        },
                         onClick = {
-                            filterDuenoId = null
-                            showDuenoMenu = false
+                            selectedDuenoIds = emptySet()
                         }
                     )
-                    uiState.duenos.forEach { d ->
+                    // Individual Dueños
+                    availableDuenos.forEach { d ->
+                        val isChecked = !isAllDuenos && d.dueno.id in activeSelectedDuenoIds
                         DropdownMenuItem(
-                            text = { Text(d.dueno.nombre, color = TextPrimary) },
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Checkbox(
+                                        checked = isChecked,
+                                        onCheckedChange = { checked ->
+                                            if (isAllDuenos) {
+                                                selectedDuenoIds = setOf(d.dueno.id)
+                                            } else if (checked) {
+                                                val next = activeSelectedDuenoIds + d.dueno.id
+                                                selectedDuenoIds = if (next.size == availableDuenos.size) emptySet() else next
+                                            } else {
+                                                val next = activeSelectedDuenoIds - d.dueno.id
+                                                selectedDuenoIds = if (next.isEmpty() || next.size == availableDuenos.size) emptySet() else next
+                                            }
+                                        },
+                                        colors = CheckboxDefaults.colors(
+                                            checkedColor = PrimaryLime,
+                                            checkmarkColor = OnPrimaryDark,
+                                            uncheckedColor = TextMuted
+                                        )
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                try {
+                                                    Color(android.graphics.Color.parseColor(d.dueno.colorHex))
+                                                } catch (_: Exception) {
+                                                    PrimaryLime
+                                                }
+                                            )
+                                    )
+                                    Text(
+                                        d.dueno.nombre,
+                                        color = if (isChecked) PrimaryLime else TextPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            },
                             onClick = {
-                                filterDuenoId = d.dueno.id
-                                filterPresupuestoId = null
-                                showDuenoMenu = false
+                                if (isAllDuenos) {
+                                    selectedDuenoIds = setOf(d.dueno.id)
+                                } else if (isChecked) {
+                                    val next = activeSelectedDuenoIds - d.dueno.id
+                                    selectedDuenoIds = if (next.isEmpty() || next.size == availableDuenos.size) emptySet() else next
+                                } else {
+                                    val next = activeSelectedDuenoIds + d.dueno.id
+                                    selectedDuenoIds = if (next.size == availableDuenos.size) emptySet() else next
+                                }
                             }
                         )
+                    }
+                    // Bottom actions: Restablecer / Listo
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isAllDuenos) {
+                            TextButton(
+                                onClick = { selectedDuenoIds = emptySet() }
+                            ) {
+                                Text("Restablecer", color = TextSecondary, fontSize = 11.sp)
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
+                        Button(
+                            onClick = { showDuenoMenu = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryLime),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("Listo", color = OnPrimaryDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
 
             // Filtro Cuenta
+            val isCuentaFiltered = activeSelectedCuentaIds.isNotEmpty()
+            val cuentaLabel = when {
+                activeSelectedCuentaIds.isEmpty() -> "Todas"
+                activeSelectedCuentaIds.size == 1 -> cuentasMap[activeSelectedCuentaIds.first()]?.cuenta?.nombre ?: "1 cta"
+                else -> "${activeSelectedCuentaIds.size} ctas"
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (activeFilterCuentaId != null) PrimaryLime.copy(alpha = 0.2f) else CardCerulean)
+                    .background(if (isCuentaFiltered) PrimaryLime.copy(alpha = 0.2f) else CardCerulean)
+                    .then(if (isCuentaFiltered) Modifier.border(1.dp, PrimaryLime.copy(alpha = 0.5f), RoundedCornerShape(8.dp)) else Modifier)
                     .clickable { showCuentaMenu = true }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                    .testTag("analytics_filter_cuenta"),
                 contentAlignment = Alignment.Center
             ) {
-                val cuentaLabel = activeFilterCuentaId?.let { cuentasMap[it]?.cuenta?.nombre } ?: "Todas"
                 Text(
-                    "CTA: $cuentaLabel",
-                    color = if (activeFilterCuentaId != null) PrimaryLime else SecondarySky,
+                    "CTA: $cuentaLabel ▾",
+                    color = if (isCuentaFiltered) PrimaryLime else SecondarySky,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -458,41 +651,171 @@ fun AnalyticsScreen(
                 DropdownMenu(
                     expanded = showCuentaMenu,
                     onDismissRequest = { showCuentaMenu = false },
-                    modifier = Modifier.background(ContainerHigh)
+                    modifier = Modifier
+                        .background(ContainerHigh)
+                        .widthIn(min = 220.dp, max = 300.dp)
                 ) {
+                    val isAllCuentas = activeSelectedCuentaIds.isEmpty() || (availableCuentas.isNotEmpty() && activeSelectedCuentaIds.size == availableCuentas.size)
+                    // "Todas las cuentas" item
                     DropdownMenuItem(
-                        text = { Text("Todas las cuentas", color = TextPrimary) },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Checkbox(
+                                    checked = isAllCuentas,
+                                    onCheckedChange = {
+                                        selectedCuentaIds = emptySet()
+                                    },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = PrimaryLime,
+                                        checkmarkColor = OnPrimaryDark,
+                                        uncheckedColor = TextMuted
+                                    )
+                                )
+                                Column {
+                                    Text(
+                                        "Todas las cuentas",
+                                        color = if (isAllCuentas) PrimaryLime else TextPrimary,
+                                        fontWeight = if (isAllCuentas) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        "${availableCuentas.size} disponibles",
+                                        color = TextMuted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        },
                         onClick = {
-                            filterCuentaId = null
-                            showCuentaMenu = false
+                            selectedCuentaIds = emptySet()
                         }
                     )
-                    uiState.cuentas.forEach { c ->
+                    if (availableCuentas.isEmpty()) {
                         DropdownMenuItem(
-                            text = { Text("${c.cuenta.nombre} (${c.cuenta.moneda})", color = TextPrimary) },
-                            onClick = {
-                                filterCuentaId = c.cuenta.id
-                                showCuentaMenu = false
-                            }
+                            text = {
+                                Text(
+                                    "No hay cuentas para los dueños seleccionados",
+                                    color = TextMuted,
+                                    fontSize = 11.sp
+                                )
+                            },
+                            onClick = { }
                         )
+                    } else {
+                        availableCuentas.forEach { c ->
+                            val isChecked = !isAllCuentas && c.cuenta.id in activeSelectedCuentaIds
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                if (isAllCuentas) {
+                                                    selectedCuentaIds = setOf(c.cuenta.id)
+                                                } else if (checked) {
+                                                    val next = activeSelectedCuentaIds + c.cuenta.id
+                                                    selectedCuentaIds = if (next.size == availableCuentas.size) emptySet() else next
+                                                } else {
+                                                    val next = activeSelectedCuentaIds - c.cuenta.id
+                                                    selectedCuentaIds = if (next.isEmpty() || next.size == availableCuentas.size) emptySet() else next
+                                                }
+                                            },
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = PrimaryLime,
+                                                checkmarkColor = OnPrimaryDark,
+                                                uncheckedColor = TextMuted
+                                            )
+                                        )
+                                        Column {
+                                            Text(
+                                                c.cuenta.nombre,
+                                                color = if (isChecked) PrimaryLime else TextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                "${c.cuenta.moneda} • ${c.cuenta.tipo}",
+                                                color = TextMuted,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    if (isAllCuentas) {
+                                        selectedCuentaIds = setOf(c.cuenta.id)
+                                    } else if (isChecked) {
+                                        val next = activeSelectedCuentaIds - c.cuenta.id
+                                        selectedCuentaIds = if (next.isEmpty() || next.size == availableCuentas.size) emptySet() else next
+                                    } else {
+                                        val next = activeSelectedCuentaIds + c.cuenta.id
+                                        selectedCuentaIds = if (next.size == availableCuentas.size) emptySet() else next
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    // Bottom actions: Restablecer / Listo
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isAllCuentas) {
+                            TextButton(
+                                onClick = { selectedCuentaIds = emptySet() }
+                            ) {
+                                Text("Restablecer", color = TextSecondary, fontSize = 11.sp)
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
+                        Button(
+                            onClick = { showCuentaMenu = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryLime),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("Listo", color = OnPrimaryDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
 
             // Filtro Presupuesto
+            val isPresFiltered = activeSelectedPresupuestoIds.isNotEmpty()
+            val presLabel = when {
+                activeSelectedPresupuestoIds.isEmpty() -> "Todos"
+                activeSelectedPresupuestoIds.size == 1 -> presupuestosMap[activeSelectedPresupuestoIds.first()]?.destino?.nombre ?: "1 apar"
+                else -> "${activeSelectedPresupuestoIds.size} apars"
+            }
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (activeFilterPresupuestoId != null) PrimaryLime.copy(alpha = 0.2f) else CardCerulean)
+                    .background(if (isPresFiltered) PrimaryLime.copy(alpha = 0.2f) else CardCerulean)
+                    .then(if (isPresFiltered) Modifier.border(1.dp, PrimaryLime.copy(alpha = 0.5f), RoundedCornerShape(8.dp)) else Modifier)
                     .clickable { showPresMenu = true }
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 8.dp)
+                    .testTag("analytics_filter_apartado"),
                 contentAlignment = Alignment.Center
             ) {
-                val presLabel = activeFilterPresupuestoId?.let { presupuestosMap[it]?.destino?.nombre } ?: "Todos"
                 Text(
-                    "APAR: $presLabel",
-                    color = if (activeFilterPresupuestoId != null) PrimaryLime else SecondarySky,
+                    "APAR: $presLabel ▾",
+                    color = if (isPresFiltered) PrimaryLime else SecondarySky,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -501,26 +824,146 @@ fun AnalyticsScreen(
                 DropdownMenu(
                     expanded = showPresMenu,
                     onDismissRequest = { showPresMenu = false },
-                    modifier = Modifier.background(ContainerHigh)
+                    modifier = Modifier
+                        .background(ContainerHigh)
+                        .widthIn(min = 220.dp, max = 300.dp)
                 ) {
+                    val isAllPres = activeSelectedPresupuestoIds.isEmpty() || (availablePresupuestos.isNotEmpty() && activeSelectedPresupuestoIds.size == availablePresupuestos.size)
+                    // "Todos los apartados" item
                     DropdownMenuItem(
-                        text = { Text("Todos los apartados", color = TextPrimary) },
+                        text = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Checkbox(
+                                    checked = isAllPres,
+                                    onCheckedChange = {
+                                        selectedPresupuestoIds = emptySet()
+                                    },
+                                    colors = CheckboxDefaults.colors(
+                                        checkedColor = PrimaryLime,
+                                        checkmarkColor = OnPrimaryDark,
+                                        uncheckedColor = TextMuted
+                                    )
+                                )
+                                Column {
+                                    Text(
+                                        "Todos los apartados",
+                                        color = if (isAllPres) PrimaryLime else TextPrimary,
+                                        fontWeight = if (isAllPres) FontWeight.Bold else FontWeight.Normal,
+                                        fontSize = 13.sp
+                                    )
+                                    Text(
+                                        "${availablePresupuestos.size} disponibles",
+                                        color = TextMuted,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                            }
+                        },
                         onClick = {
-                            filterPresupuestoId = null
-                            showPresMenu = false
+                            selectedPresupuestoIds = emptySet()
                         }
                     )
-                    val filteredPres = if (activeFilterDuenoId != null) {
-                        uiState.presupuestos.filter { it.destino.duenoId == activeFilterDuenoId }
-                    } else uiState.presupuestos
-                    filteredPres.forEach { p ->
+                    if (availablePresupuestos.isEmpty()) {
                         DropdownMenuItem(
-                            text = { Text("${p.destino.nombre} (${p.duenoNombre})", color = TextPrimary) },
-                            onClick = {
-                                filterPresupuestoId = p.destino.id
-                                showPresMenu = false
-                            }
+                            text = {
+                                Text(
+                                    "No hay apartados para la selección actual",
+                                    color = TextMuted,
+                                    fontSize = 11.sp
+                                )
+                            },
+                            onClick = { }
                         )
+                    } else {
+                        availablePresupuestos.forEach { p ->
+                            val isChecked = !isAllPres && p.destino.id in activeSelectedPresupuestoIds
+                            DropdownMenuItem(
+                                text = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Checkbox(
+                                            checked = isChecked,
+                                            onCheckedChange = { checked ->
+                                                if (isAllPres) {
+                                                    selectedPresupuestoIds = setOf(p.destino.id)
+                                                } else if (checked) {
+                                                    val next = activeSelectedPresupuestoIds + p.destino.id
+                                                    selectedPresupuestoIds = if (next.size == availablePresupuestos.size) emptySet() else next
+                                                } else {
+                                                    val next = activeSelectedPresupuestoIds - p.destino.id
+                                                    selectedPresupuestoIds = if (next.isEmpty() || next.size == availablePresupuestos.size) emptySet() else next
+                                                }
+                                            },
+                                            colors = CheckboxDefaults.colors(
+                                                checkedColor = PrimaryLime,
+                                                checkmarkColor = OnPrimaryDark,
+                                                uncheckedColor = TextMuted
+                                            )
+                                        )
+                                        Column {
+                                            Text(
+                                                p.destino.nombre,
+                                                color = if (isChecked) PrimaryLime else TextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = if (isChecked) FontWeight.SemiBold else FontWeight.Normal,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                p.duenoNombre,
+                                                color = TextMuted,
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                    }
+                                },
+                                onClick = {
+                                    if (isAllPres) {
+                                        selectedPresupuestoIds = setOf(p.destino.id)
+                                    } else if (isChecked) {
+                                        val next = activeSelectedPresupuestoIds - p.destino.id
+                                        selectedPresupuestoIds = if (next.isEmpty() || next.size == availablePresupuestos.size) emptySet() else next
+                                    } else {
+                                        val next = activeSelectedPresupuestoIds + p.destino.id
+                                        selectedPresupuestoIds = if (next.size == availablePresupuestos.size) emptySet() else next
+                                    }
+                                }
+                            )
+                        }
+                    }
+                    // Bottom actions: Restablecer / Listo
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!isAllPres) {
+                            TextButton(
+                                onClick = { selectedPresupuestoIds = emptySet() }
+                            ) {
+                                Text("Restablecer", color = TextSecondary, fontSize = 11.sp)
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
+                        Button(
+                            onClick = { showPresMenu = false },
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryLime),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Text("Listo", color = OnPrimaryDark, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
@@ -593,7 +1036,11 @@ fun AnalyticsScreen(
         Spacer(modifier = Modifier.height(10.dp))
 
         // Ahorros Totales Acumulados Card
-        val ownerFilterLabel = activeFilterDuenoId?.let { duenosMap[it]?.dueno?.nombre } ?: "Todos"
+        val ownerFilterLabel = when {
+            activeSelectedDuenoIds.isEmpty() -> "Todos"
+            activeSelectedDuenoIds.size == 1 -> duenosMap[activeSelectedDuenoIds.first()]?.dueno?.nombre ?: "Todos"
+            else -> "${activeSelectedDuenoIds.size} dueños"
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()

@@ -153,7 +153,7 @@ fun EditOwnerDialog(
                     Column {
                         Text("¿Bóveda de Ahorro?", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (canToggleVault) "Receptor automático de remanentes en cierres"
+                            if (canToggleVault) "Apartado manual para ahorros (no mueve dinero al cerrar mes)"
                             else "Debe existir al menos otro dueño regular",
                             color = TextMuted,
                             fontSize = 10.sp

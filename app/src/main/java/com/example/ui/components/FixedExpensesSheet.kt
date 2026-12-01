@@ -79,6 +79,7 @@ import com.example.data.model.CuentaResumen
 import com.example.data.model.DuenoResumen
 import com.example.data.model.GastoFijoEntity
 import com.example.data.model.MovimientoEntity
+import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.belongsToOwner
 import com.example.data.repository.DeleteResolutionMode
@@ -117,6 +118,7 @@ fun GastosFijosSheet(
     categorias: List<CategoriaEntity>,
     onDismiss: () -> Unit,
     onAddNew: () -> Unit,
+    onEdit: (GastoFijoEntity) -> Unit = {},
     onToggleActivo: (GastoFijoEntity) -> Unit,
     onDelete: (Long) -> Unit,
     onSyncMonth: () -> Unit
@@ -421,6 +423,12 @@ fun GastosFijosSheet(
                                         onCheckedChange = { onToggleActivo(gf) },
                                         colors = SwitchDefaults.colors(checkedThumbColor = OnPrimaryDark, checkedTrackColor = PrimaryLime)
                                     )
+                                    IconButton(
+                                        onClick = { onEdit(gf) },
+                                        modifier = Modifier.testTag("edit_fixed_expense_btn_${gf.id}")
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Editar plantilla", tint = SecondarySky, modifier = Modifier.size(18.dp))
+                                    }
                                     IconButton(onClick = { pendingDeleteGf = gf }) {
                                         Icon(Icons.Default.DeleteOutline, contentDescription = "Eliminar plantilla", tint = TextMuted, modifier = Modifier.size(18.dp))
                                     }
@@ -485,6 +493,7 @@ fun NewFixedExpenseSheet(
     duenos: List<DuenoResumen>,
     presupuestos: List<PresupuestoResumen>,
     categorias: List<CategoriaEntity>,
+    editingGastoFijo: GastoFijoEntity? = null,
     onDismiss: () -> Unit,
     onSubmit: (
         nombre: String,
@@ -499,26 +508,49 @@ fun NewFixedExpenseSheet(
     onCreateCategory: ((nombre: String, tipo: String, icono: String, onCreated: (Long) -> Unit) -> Unit)? = null,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
-    val regularDuenos = duenos.filter { !it.dueno.esFondoAhorro }
-    var nombre by remember { mutableStateOf("") }
-    var amountValue by remember { mutableStateOf(TextFieldValue("")) }
-    var diaVencimiento by remember { mutableIntStateOf(10) }
-    var frecuenciaMeses by remember { mutableIntStateOf(1) }
-    var customFreqMode by remember { mutableStateOf(false) }
+    val isEditing = editingGastoFijo != null
+    val initialFreq = (editingGastoFijo?.frecuenciaMeses ?: 1).coerceAtLeast(1)
+    val initialAmountText = editingGastoFijo?.montoEstimado?.let {
+        if (it % 1.0 == 0.0) it.toLong().toString() else String.format(java.util.Locale.US, "%.2f", it)
+    } ?: ""
 
-    var selectedDuenoId by remember { mutableStateOf(regularDuenos.firstOrNull()?.dueno?.id ?: duenos.firstOrNull()?.dueno?.id ?: 0L) }
+    val regularDuenos = duenos.filter { !it.dueno.esFondoAhorro }
+    var nombre by remember(editingGastoFijo?.id) { mutableStateOf(editingGastoFijo?.nombre ?: "") }
+    var amountValue by remember(editingGastoFijo?.id) { mutableStateOf(TextFieldValue(initialAmountText)) }
+    var diaVencimiento by remember(editingGastoFijo?.id) { mutableIntStateOf(editingGastoFijo?.diaVencimiento ?: 10) }
+    var frecuenciaMeses by remember(editingGastoFijo?.id) { mutableIntStateOf(initialFreq) }
+    var customFreqMode by remember(editingGastoFijo?.id) {
+        mutableStateOf(initialFreq !in setOf(1, 2, 3, 6, 12))
+    }
+
+    var selectedDuenoId by remember(editingGastoFijo?.id) {
+        mutableStateOf(
+            editingGastoFijo?.duenoId
+                ?: regularDuenos.firstOrNull()?.dueno?.id
+                ?: duenos.firstOrNull()?.dueno?.id
+                ?: 0L
+        )
+    }
     val duenoPresupuestos = presupuestos.filter { it.destino.duenoId == selectedDuenoId }
-    var selectedDestinoId by remember(selectedDuenoId, duenoPresupuestos) {
-        mutableStateOf(duenoPresupuestos.firstOrNull()?.destino?.id ?: 0L)
+    var selectedDestinoId by remember(selectedDuenoId, duenoPresupuestos, editingGastoFijo?.id) {
+        val preferred = editingGastoFijo?.destinoId
+            ?.takeIf { prefId -> duenoPresupuestos.any { it.destino.id == prefId } }
+        mutableStateOf(preferred ?: duenoPresupuestos.firstOrNull()?.destino?.id ?: 0L)
     }
     val enabledCuentas = cuentas.filter { it.cuenta.habilitada }
     val ownerCuentas = cuentas.filter { it.belongsToOwner(selectedDuenoId) }
     val enabledOwnerCuentas = ownerCuentas.filter { it.cuenta.habilitada }
-    var selectedCuentaId by remember(selectedDuenoId, enabledOwnerCuentas) {
-        mutableStateOf(enabledOwnerCuentas.firstOrNull()?.cuenta?.id ?: 0L)
+    var selectedCuentaId by remember(selectedDuenoId, enabledOwnerCuentas, editingGastoFijo?.id) {
+        val preferred = editingGastoFijo?.cuentaSugeridaId
+            ?.takeIf { prefId -> enabledOwnerCuentas.any { it.cuenta.id == prefId } }
+        mutableStateOf(preferred ?: enabledOwnerCuentas.firstOrNull()?.cuenta?.id ?: 0L)
     }
     val gastoCats = categorias.filter { it.tipo == "GASTO" || it.tipo == "AMBOS" }.ifEmpty { categorias }
-    var selectedCatId by remember { mutableStateOf(gastoCats.firstOrNull()?.id ?: 0L) }
+    var selectedCatId by remember(editingGastoFijo?.id) {
+        val preferred = editingGastoFijo?.categoriaId
+            ?.takeIf { prefId -> gastoCats.any { it.id == prefId } }
+        mutableStateOf(preferred ?: gastoCats.firstOrNull()?.id ?: 0L)
+    }
 
     var showDestinoMenu by remember { mutableStateOf(false) }
     var showCuentaMenu by remember { mutableStateOf(false) }
@@ -533,8 +565,25 @@ fun NewFixedExpenseSheet(
     val selectedCuentaObj = enabledOwnerCuentas.find { it.cuenta.id == selectedCuentaId } ?: enabledOwnerCuentas.firstOrNull()
     val currency = selectedCuentaObj?.cuenta?.moneda ?: "MXN"
 
-    LaunchedEffect(nombre, monto, diaVencimiento, frecuenciaMeses, canCreate) {
-        onDirtyChange(canCreate && (nombre.isNotBlank() || monto > 0.0 || diaVencimiento != 10 || frecuenciaMeses != 1))
+    LaunchedEffect(
+        nombre, monto, diaVencimiento, frecuenciaMeses,
+        selectedDuenoId, selectedDestinoId, selectedCuentaId, selectedCatId, canCreate
+    ) {
+        val dirty = if (editingGastoFijo != null) {
+            canCreate && (
+                nombre.trim() != editingGastoFijo.nombre ||
+                    kotlin.math.abs(monto - editingGastoFijo.montoEstimado) > 0.009 ||
+                    diaVencimiento != editingGastoFijo.diaVencimiento ||
+                    frecuenciaMeses != editingGastoFijo.frecuenciaMeses ||
+                    selectedDuenoId != editingGastoFijo.duenoId ||
+                    selectedDestinoId != editingGastoFijo.destinoId ||
+                    selectedCuentaId != editingGastoFijo.cuentaSugeridaId ||
+                    selectedCatId != editingGastoFijo.categoriaId
+                )
+        } else {
+            canCreate && (nombre.isNotBlank() || monto > 0.0 || diaVencimiento != 10 || frecuenciaMeses != 1)
+        }
+        onDirtyChange(dirty)
     }
 
     Column(
@@ -563,8 +612,18 @@ fun NewFixedExpenseSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Nueva Plantilla Fija", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("Se clonará como compromiso pendiente al abrir cada mes.", color = TextSecondary, fontSize = 11.sp)
+                Text(
+                    if (isEditing) "Editar Plantilla Fija" else "Nueva Plantilla Fija",
+                    color = TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    if (isEditing) "Los cambios se reflejarán en compromisos pendientes de meses abiertos."
+                    else "Se clonará como compromiso pendiente al abrir cada mes.",
+                    color = TextSecondary,
+                    fontSize = 11.sp
+                )
             }
             IconButton(onClick = {
                 dismissKeyboard()
@@ -647,7 +706,7 @@ fun NewFixedExpenseSheet(
                         prefix = "$",
                         accentColor = PrimaryLime,
                         fontSizeSp = 34,
-                        autoFocus = canCreate,
+                        autoFocus = canCreate && !isEditing,
                         testTag = "fixed_expense_amount_input"
                     )
                 }
@@ -1105,7 +1164,11 @@ fun NewFixedExpenseSheet(
             shape = RoundedCornerShape(12.dp),
             colors = ButtonDefaults.buttonColors(containerColor = PrimaryLime, contentColor = OnPrimaryDark)
         ) {
-            Text("Crear Plantilla de Gasto Fijo", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            Text(
+                if (isEditing) "Guardar Cambios" else "Crear Plantilla de Gasto Fijo",
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp
+            )
         }
     }
 
@@ -1134,11 +1197,13 @@ fun BudgetDetailSheet(
     baseCurrency: String = "MXN",
     duenos: List<DuenoResumen> = emptyList(),
     categorias: List<CategoriaEntity> = emptyList(),
+    periodos: List<PeriodoContableEntity> = emptyList(),
     onDismiss: () -> Unit,
     onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
     onDeleteWithOption: (DeleteResolutionMode, Long?) -> Unit = { _, _ -> onDelete() },
-    onCancelMovement: (Long) -> Unit = {}
+    onCancelMovement: (Long) -> Unit = {},
+    onEditMovement: ((MovimientoEntity) -> Unit)? = null
 ) {
     var filterTab by remember { mutableStateOf("TODOS") }
     var showDeleteConfirm by remember { mutableStateOf(false) }
@@ -1489,8 +1554,10 @@ fun BudgetDetailSheet(
             presupuestos = allPresupuestos,
             categorias = categorias,
             baseCurrency = baseCurrency,
+            periodos = periodos,
             onDismiss = { selectedMovementForDetail = null },
-            onCancelMovement = onCancelMovement
+            onCancelMovement = onCancelMovement,
+            onEditMovement = onEditMovement
         )
     }
 }

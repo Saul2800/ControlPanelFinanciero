@@ -57,12 +57,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.BudgetDetailSheet
+import com.example.ui.components.CategoriesManagerSheet
 import com.example.ui.components.EditAccountDialog
 import com.example.ui.components.EditBudgetDialog
+import com.example.ui.components.EditMovementSheet
 import com.example.ui.components.EditOwnerDialog
 import com.example.ui.components.GastosFijosSheet
 import com.example.ui.components.LocalHideBalances
 import com.example.ui.components.MoveOrReassignSheet
+import com.example.ui.components.MovementImpactDoubleConfirmDialog
 import com.example.ui.components.NewAccountDialog
 import com.example.ui.components.NewBudgetDialog
 import com.example.ui.components.NewCategoryDialog
@@ -171,13 +174,17 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                 ActiveSheet.INGRESO,
                 ActiveSheet.MOVER_REASIGNAR,
                 ActiveSheet.CUADRAR,
-                ActiveSheet.NUEVO_GASTO_FIJO
+                ActiveSheet.NUEVO_GASTO_FIJO,
+                ActiveSheet.EDITAR_GASTO_FIJO,
+                ActiveSheet.EDITAR_MOVIMIENTO
             )
             var hasUnsavedChanges by remember(uiState.activeSheet) { mutableStateOf(false) }
             var pendingDiscardAction by remember(uiState.activeSheet) { mutableStateOf<(() -> Unit)?>(null) }
 
             val defaultDismissAction: () -> Unit = {
-                if (uiState.activeSheet == ActiveSheet.NUEVO_GASTO_FIJO) {
+                if (uiState.activeSheet == ActiveSheet.NUEVO_GASTO_FIJO ||
+                    uiState.activeSheet == ActiveSheet.EDITAR_GASTO_FIJO
+                ) {
                     viewModel.openSheet(ActiveSheet.GASTOS_FIJOS_LISTA)
                 } else {
                     viewModel.closeSheet()
@@ -236,6 +243,7 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             presupuestos = uiState.presupuestos,
                             categorias = uiState.categorias,
                             mesContable = uiState.mesContable,
+                            periodos = uiState.periodos,
                             onDismiss = { guardedDismiss { viewModel.closeSheet() } },
                             onSubmit = { cuentaId, duenoId, destinoId, catId, monto, desc, usarPrestamo, dResp, destResp, fecha ->
                                 viewModel.registrarGasto(
@@ -266,6 +274,7 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             presupuestos = uiState.presupuestos,
                             categorias = uiState.categorias,
                             mesContable = uiState.mesContable,
+                            periodos = uiState.periodos,
                             onDismiss = { guardedDismiss { viewModel.closeSheet() } },
                             onOpenNewBudget = { viewModel.openSheet(ActiveSheet.NUEVO_PRESUPUESTO) },
                             onSubmit = { cuentaId, duenoId, catId, desc, asignaciones, fecha ->
@@ -289,6 +298,7 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             paridadUsdMxn = uiState.syncConfig?.paridadUsdMxn ?: 20.45,
                             baseCurrency = uiState.syncConfig?.divisaBase ?: "MXN",
                             mesContable = uiState.mesContable,
+                            periodos = uiState.periodos,
                             initialTab = uiState.moveSheetInitialTab,
                             initialLoanMode = uiState.moveSheetInitialLoanMode,
                             selectedDebtPair = uiState.selectedDebtPair,
@@ -349,6 +359,7 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             duenos = uiState.duenos,
                             presupuestos = uiState.presupuestos,
                             mesContable = uiState.mesContable,
+                            periodos = uiState.periodos,
                             onDismiss = { guardedDismiss { viewModel.closeSheet() } },
                             onConfirm = { cId, teorico, realCash, dAbs, pAbs, nota, fecha ->
                                 viewModel.cuadrarCuenta(cId, teorico, realCash, dAbs, pAbs, nota, fecha)
@@ -424,6 +435,7 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                             categorias = uiState.categorias,
                             onDismiss = { viewModel.closeSheet() },
                             onAddNew = { viewModel.openSheet(ActiveSheet.NUEVO_GASTO_FIJO) },
+                            onEdit = { gf -> viewModel.openEditGastoFijo(gf) },
                             onToggleActivo = { gf -> viewModel.toggleGastoFijoActivo(gf) },
                             onDelete = { id -> viewModel.deleteGastoFijo(id) },
                             onSyncMonth = { viewModel.generarCompromisosMesActual() }
@@ -434,6 +446,7 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                         PendingCommitmentsSheet(
                             mesContable = uiState.mesContable,
                             compromisos = uiState.compromisos,
+                            overdueCompromisos = uiState.overdueCompromisos,
                             duenos = uiState.duenos,
                             cuentas = uiState.cuentas,
                             presupuestos = uiState.presupuestos,
@@ -462,6 +475,39 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                         )
                     }
 
+                    ActiveSheet.EDITAR_GASTO_FIJO -> {
+                        val gf = uiState.selectedGastoFijoForEdit
+                        if (gf != null) {
+                            NewFixedExpenseSheet(
+                                cuentas = uiState.cuentas,
+                                duenos = uiState.duenos,
+                                presupuestos = uiState.presupuestos,
+                                categorias = uiState.categorias,
+                                editingGastoFijo = gf,
+                                onDismiss = { guardedDismiss { viewModel.openSheet(ActiveSheet.GASTOS_FIJOS_LISTA) } },
+                                onSubmit = { nombre, monto, dia, cuentaId, duenoId, destinoId, catId, frecuenciaMeses ->
+                                    viewModel.updateGastoFijo(
+                                        gastoFijoId = gf.id,
+                                        nombre = nombre,
+                                        monto = monto,
+                                        diaVencimiento = dia,
+                                        cuentaSugeridaId = cuentaId,
+                                        duenoId = duenoId,
+                                        destinoId = destinoId,
+                                        categoriaId = catId,
+                                        frecuenciaMeses = frecuenciaMeses
+                                    )
+                                },
+                                onCreateCategory = { nombre, tipo, icono, onCreated ->
+                                    viewModel.createCategoriaInline(nombre, tipo, icono, onCreated)
+                                },
+                                onDirtyChange = { hasUnsavedChanges = it }
+                            )
+                        } else {
+                            LaunchedEffect(Unit) { viewModel.openSheet(ActiveSheet.GASTOS_FIJOS_LISTA) }
+                        }
+                    }
+
                     ActiveSheet.PRESUPUESTO_DETALLE -> {
                         val pres = uiState.presupuestos.find { it.destino.id == uiState.selectedPresupuestoId }
                         if (pres != null) {
@@ -476,6 +522,7 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                                 baseCurrency = uiState.syncConfig?.divisaBase ?: "MXN",
                                 duenos = uiState.duenos,
                                 categorias = uiState.categorias,
+                                periodos = uiState.periodos,
                                 onDismiss = { viewModel.closeSheet() },
                                 onEdit = {
                                     viewModel.openSheet(
@@ -486,7 +533,8 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                                 onDeleteWithOption = { mode, targetId ->
                                     viewModel.deleteDestinoWithOption(pres.destino.id, mode, targetId)
                                 },
-                                onCancelMovement = { id -> viewModel.cancelarMovimiento(id) }
+                                onCancelMovement = { id -> viewModel.cancelarMovimiento(id) },
+                                onEditMovement = { mov -> viewModel.openEditMovimiento(mov) }
                             )
                         } else {
                             LaunchedEffect(Unit) { viewModel.closeSheet() }
@@ -542,6 +590,51 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                         }
                     }
 
+                    ActiveSheet.EDITAR_MOVIMIENTO -> {
+                        val mov = uiState.selectedMovimientoForEdit
+                        if (mov != null) {
+                            EditMovementSheet(
+                                movimiento = mov,
+                                cuentas = uiState.cuentas,
+                                duenos = uiState.duenos,
+                                presupuestos = uiState.presupuestos,
+                                categorias = uiState.categorias,
+                                baseCurrency = uiState.syncConfig?.divisaBase ?: "MXN",
+                                paridadUsdMxn = uiState.syncConfig?.paridadUsdMxn ?: 20.45,
+                                periodos = uiState.periodos,
+                                onDismiss = { guardedDismiss { viewModel.closeSheet() } },
+                                onSave = { updatedMov ->
+                                    viewModel.requestUpdateMovimiento(updatedMov)
+                                },
+                                onCreateCategory = { nombre, tipo, icono, onCreated ->
+                                    viewModel.createCategoriaInline(nombre, tipo, icono, onCreated)
+                                },
+                                onDirtyChange = { hasUnsavedChanges = it }
+                            )
+                        } else {
+                            LaunchedEffect(Unit) { viewModel.closeSheet() }
+                        }
+                    }
+
+                    ActiveSheet.ADMINISTRAR_CATEGORIAS -> {
+                        CategoriesManagerSheet(
+                            categorias = uiState.categorias,
+                            movimientos = uiState.movimientos,
+                            gastosFijos = uiState.gastosFijos,
+                            compromisos = uiState.compromisos,
+                            onDismiss = { viewModel.closeSheet() },
+                            onCreateCategory = { nombre, tipo, icono ->
+                                viewModel.createCategoriaInline(nombre, tipo, icono)
+                            },
+                            onUpdateCategory = { id, nombre, tipo, icono ->
+                                viewModel.updateCategoria(id, nombre, tipo, icono)
+                            },
+                            onDeleteCategory = { catId, replacementId ->
+                                viewModel.deleteCategoria(catId, replacementId)
+                            }
+                        )
+                    }
+
                     else -> {}
                 }
             }
@@ -584,6 +677,14 @@ fun AuraMainApp(viewModel: AuraViewModel) {
                     modifier = Modifier.testTag("discard_changes_dialog")
                 )
             }
+        }
+
+        uiState.pendingMovementAction?.let { pending ->
+            MovementImpactDoubleConfirmDialog(
+                pendingAction = pending,
+                onDismiss = { viewModel.dismissPendingMovementAction() },
+                onConfirmForce = { viewModel.confirmPendingMovementActionForce() }
+            )
         }
     }
     }

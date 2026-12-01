@@ -96,7 +96,10 @@ fun DashboardScreen(
 
     val regularDuenos = uiState.duenos.filter { !it.dueno.esFondoAhorro }
     val heroDuenos = if (regularDuenos.isNotEmpty()) regularDuenos else uiState.duenos
-    val pendingCommitments = uiState.compromisos.filter { it.estado == "PENDIENTE" }
+    val pendingCommitments = (
+        uiState.overdueCompromisos.filter { it.estado == "PENDIENTE" } +
+            uiState.compromisos.filter { it.estado == "PENDIENTE" }
+        ).distinctBy { it.id }
     val baseCurrency = uiState.syncConfig?.divisaBase ?: "MXN"
     val selectableMonths = remember(uiState.periodos, uiState.movimientos) {
         getSelectableMonths(getCurrentSystemMonth(), uiState.periodos, uiState.movimientos)
@@ -603,6 +606,7 @@ fun DashboardScreen(
                             comps.forEach { comp ->
                                 CommitmentItemCard(
                                     comp = comp,
+                                    currentMesContable = uiState.mesContable,
                                     duenoNombre = dueno.dueno.nombre,
                                     baseCurrency = baseCurrency,
                                     onPagar = { viewModel.pagarCompromiso(comp.id) }
@@ -618,6 +622,7 @@ fun DashboardScreen(
                                 val duenoNombre = uiState.duenos.find { it.dueno.id == comp.duenoId }?.dueno?.nombre ?: ""
                                 CommitmentItemCard(
                                     comp = comp,
+                                    currentMesContable = uiState.mesContable,
                                     duenoNombre = duenoNombre,
                                     baseCurrency = baseCurrency,
                                     onPagar = { viewModel.pagarCompromiso(comp.id) }
@@ -634,10 +639,12 @@ fun DashboardScreen(
 @Composable
 private fun CommitmentItemCard(
     comp: com.example.data.model.CompromisoMesEntity,
+    currentMesContable: String,
     duenoNombre: String,
     baseCurrency: String,
     onPagar: () -> Unit
 ) {
+    val isOverdue = comp.mesContable < currentMesContable
     val icon = when {
         comp.nombre.contains("CFE", ignoreCase = true) || comp.nombre.contains("Luz", ignoreCase = true) || comp.nombre.contains("Electricidad", ignoreCase = true) -> Icons.Default.Bolt
         comp.nombre.contains("Internet", ignoreCase = true) || comp.nombre.contains("Fibra", ignoreCase = true) || comp.nombre.contains("Wifi", ignoreCase = true) -> Icons.Default.Wifi
@@ -650,8 +657,12 @@ private fun CommitmentItemCard(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(CardCerulean)
-            .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+            .background(if (isOverdue) DebtAlertContainer else CardCerulean)
+            .border(
+                1.dp,
+                if (isOverdue) DebtAlertRed.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.1f),
+                RoundedCornerShape(14.dp)
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp)
     ) {
         Row(
@@ -670,7 +681,7 @@ private fun CommitmentItemCard(
                         .background(InnerDarkContainer),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(icon, contentDescription = null, tint = PrimaryLime, modifier = Modifier.size(20.dp))
+                    Icon(icon, contentDescription = null, tint = if (isOverdue) DebtAlertRed else PrimaryLime, modifier = Modifier.size(20.dp))
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
@@ -680,12 +691,13 @@ private fun CommitmentItemCard(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(InnerDarkContainer)
+                                .background(if (isOverdue) DebtAlertRed.copy(alpha = 0.22f) else InnerDarkContainer)
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                formatDiaMesCorto(comp.mesContable, comp.diaVencimiento),
-                                color = TextSecondary,
+                                if (isOverdue) "Rezagado • ${formatMesNombre(comp.mesContable)}"
+                                else formatDiaMesCorto(comp.mesContable, comp.diaVencimiento),
+                                color = if (isOverdue) DebtAlertRed else TextSecondary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -720,7 +732,7 @@ private fun CommitmentItemCard(
                     .height(36.dp)
                     .testTag("pay_commitment_${comp.id}")
             ) {
-                Text("Pagar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                Text(if (isOverdue) "Pagar hoy" else "Pagar", fontWeight = FontWeight.Bold, fontSize = 12.sp)
             }
         }
     }

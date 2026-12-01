@@ -48,6 +48,8 @@ import com.example.data.model.PresupuestoResumen
 import com.example.ui.theme.BaseSurfaceDark
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
+import com.example.ui.theme.DebtAlertContainer
+import com.example.ui.theme.DebtAlertRed
 import com.example.ui.theme.OnPrimaryDark
 import com.example.ui.theme.PrimaryLime
 import com.example.ui.theme.SecondarySky
@@ -59,6 +61,7 @@ import com.example.ui.theme.TextSecondary
 fun PendingCommitmentsSheet(
     mesContable: String,
     compromisos: List<CompromisoMesEntity>,
+    overdueCompromisos: List<CompromisoMesEntity> = emptyList(),
     duenos: List<DuenoResumen>,
     cuentas: List<CuentaResumen>,
     presupuestos: List<PresupuestoResumen>,
@@ -71,12 +74,16 @@ fun PendingCommitmentsSheet(
     val pending = compromisos
         .filter { it.estado == "PENDIENTE" }
         .sortedBy { it.diaVencimiento }
+    val overdue = overdueCompromisos
+        .filter { it.estado == "PENDIENTE" && it.mesContable < mesContable }
+        .sortedWith(compareBy({ it.mesContable }, { it.diaVencimiento }))
+    val allPending = overdue + pending
 
     val cuentasMap = cuentas.associateBy { it.cuenta.id }
     val duenosMap = duenos.associateBy { it.dueno.id }
     val presupuestosMap = presupuestos.associateBy { it.destino.id }
 
-    val totalPendienteBase = pending.sumOf { comp ->
+    val totalPendienteBase = allPending.sumOf { comp ->
         val cur = cuentasMap[comp.cuentaId]?.cuenta?.moneda ?: baseCurrency
         when {
             cur == "USD" && baseCurrency == "MXN" -> comp.montoEsperado * paridadUsdMxn
@@ -113,7 +120,10 @@ fun PendingCommitmentsSheet(
             Column {
                 Text("Gastos Pendientes", color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "${formatMesNombre(mesContable)} • ${pending.size} ${if (pending.size == 1) "por pagar" else "por pagar"}",
+                    buildString {
+                        append("${formatMesNombre(mesContable)} • ${pending.size} del mes")
+                        if (overdue.isNotEmpty()) append(" • ${overdue.size} atrasado(s)")
+                    },
                     color = TextSecondary,
                     fontSize = 12.sp
                 )
@@ -125,7 +135,7 @@ fun PendingCommitmentsSheet(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        if (pending.isEmpty()) {
+        if (allPending.isEmpty()) {
             EmptyStateCard(
                 icon = Icons.Default.CheckCircle,
                 title = "¡Todo al día este mes!",
@@ -174,8 +184,8 @@ fun PendingCommitmentsSheet(
                         .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        "${pending.size} pendientes",
-                        color = SecondarySky,
+                        "${allPending.size} pendientes",
+                        color = if (overdue.isNotEmpty()) DebtAlertRed else SecondarySky,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -183,10 +193,22 @@ fun PendingCommitmentsSheet(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        if (overdue.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                "REZAGADOS DE MESES ANTERIORES (SE REGISTRAN CON FECHA DE HOY)",
+                color = DebtAlertRed,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp
+            )
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            pending.forEach { comp ->
+            allPending.forEach { comp ->
+                val isOverdue = comp.mesContable < mesContable
                 val icon = when {
                     comp.nombre.contains("CFE", ignoreCase = true) -> Icons.Default.Bolt
                     comp.nombre.contains("Internet", ignoreCase = true) -> Icons.Default.Wifi
@@ -202,8 +224,12 @@ fun PendingCommitmentsSheet(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(CardCerulean)
-                        .border(1.dp, Color.White.copy(alpha = 0.1f), RoundedCornerShape(14.dp))
+                        .background(if (isOverdue) DebtAlertContainer else CardCerulean)
+                        .border(
+                            1.dp,
+                            if (isOverdue) DebtAlertRed.copy(alpha = 0.4f) else Color.White.copy(alpha = 0.1f),
+                            RoundedCornerShape(14.dp)
+                        )
                         .padding(12.dp)
                         .testTag("pending_sheet_item_${comp.id}")
                 ) {
@@ -223,7 +249,16 @@ fun PendingCommitmentsSheet(
                                     .background(ContainerHigh),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(icon, contentDescription = null, tint = if (isCuentaEnabled) PrimaryLime else TextMuted, modifier = Modifier.size(20.dp))
+                                Icon(
+                                    icon,
+                                    contentDescription = null,
+                                    tint = when {
+                                        !isCuentaEnabled -> TextMuted
+                                        isOverdue -> DebtAlertRed
+                                        else -> PrimaryLime
+                                    },
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
@@ -241,12 +276,13 @@ fun PendingCommitmentsSheet(
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
-                                            .background(ContainerHigh)
+                                            .background(if (isOverdue) DebtAlertRed.copy(alpha = 0.22f) else ContainerHigh)
                                             .padding(horizontal = 5.dp, vertical = 1.dp)
                                     ) {
                                         Text(
-                                            formatDiaMesCorto(comp.mesContable, comp.diaVencimiento),
-                                            color = TextSecondary,
+                                            if (isOverdue) "Rezagado • ${formatMesNombre(comp.mesContable)}"
+                                            else formatDiaMesCorto(comp.mesContable, comp.diaVencimiento),
+                                            color = if (isOverdue) DebtAlertRed else TextSecondary,
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -295,7 +331,15 @@ fun PendingCommitmentsSheet(
                                 .heightIn(min = 40.dp)
                                 .testTag("sheet_pay_commitment_${comp.id}")
                         ) {
-                            Text(if (isCuentaEnabled) "Pagar" else "Inactiva", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(
+                                when {
+                                    !isCuentaEnabled -> "Inactiva"
+                                    isOverdue -> "Pagar hoy"
+                                    else -> "Pagar"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
                         }
                     }
                 }

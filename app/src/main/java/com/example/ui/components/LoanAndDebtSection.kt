@@ -70,6 +70,7 @@ import com.example.data.model.CategoriaEntity
 import com.example.data.model.CuentaResumen
 import com.example.data.model.DeudaRelacionDetalle
 import com.example.data.model.DuenoResumen
+import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.Saldo4D
 import com.example.data.model.belongsToOwner
@@ -96,6 +97,7 @@ fun LoanAndDebtSection(
     paridadUsdMxn: Double,
     baseCurrency: String,
     mesContable: String = getCurrentSystemMonth(),
+    periodos: List<PeriodoContableEntity> = emptyList(),
     initialLoanMode: Int,
     selectedDebtPair: Pair<Long, Long>?,
     onDismiss: () -> Unit,
@@ -247,6 +249,7 @@ fun LoanAndDebtSection(
                 saldos4D = saldos4D,
                 paridadUsdMxn = paridadUsdMxn,
                 mesContable = mesContable,
+                periodos = periodos,
                 onRegistrarPrestamo = onRegistrarPrestamo,
                 onCreateCategory = onCreateCategory,
                 modifier = Modifier.weight(1f, fill = false),
@@ -261,6 +264,7 @@ fun LoanAndDebtSection(
                 paridadUsdMxn = paridadUsdMxn,
                 baseCurrency = baseCurrency,
                 mesContable = mesContable,
+                periodos = periodos,
                 selectedDebtPair = selectedDebtPair,
                 onSwitchToBorrow = { loanMode = 0 },
                 onAbonarDeuda = onAbonarDeuda,
@@ -319,6 +323,7 @@ private fun BorrowMoneyContent(
     saldos4D: List<Saldo4D>,
     paridadUsdMxn: Double,
     mesContable: String,
+    periodos: List<PeriodoContableEntity>,
     onRegistrarPrestamo: (
         duenoAcreedorId: Long,
         cuentaAcreedorId: Long,
@@ -353,7 +358,9 @@ private fun BorrowMoneyContent(
         var amountValue by remember { mutableStateOf(TextFieldValue("")) }
         var nota by remember { mutableStateOf("") }
         var gastoDirecto by remember { mutableStateOf(false) }
-        var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
+        var selectedDate by remember(mesContable, periodos) {
+            mutableStateOf(defaultOpenDateForMes(mesContable, periodos))
+        }
         var showInlineNewCategory by remember { mutableStateOf(false) }
 
     val defaultAcreedor = remember(regularDuenos, enabledCuentas, presupuestos) {
@@ -956,6 +963,7 @@ private fun BorrowMoneyContent(
         AuraDatePickerChip(
             selectedDate = selectedDate,
             onDateSelected = { selectedDate = it },
+            periodos = periodos,
             testTag = "loan_date_selector"
         )
     }
@@ -1044,6 +1052,7 @@ private fun RepayOrManageDebtContent(
     paridadUsdMxn: Double,
     baseCurrency: String,
     mesContable: String,
+    periodos: List<PeriodoContableEntity>,
     selectedDebtPair: Pair<Long, Long>?,
     onSwitchToBorrow: () -> Unit,
     onAbonarDeuda: (
@@ -1184,7 +1193,9 @@ private fun RepayOrManageDebtContent(
         }
 
         var nota by remember { mutableStateOf("") }
-        var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
+        var selectedDate by remember(mesContable, periodos) {
+            mutableStateOf(defaultOpenDateForMes(mesContable, periodos))
+        }
         var showHistory by remember { mutableStateOf(false) }
         var showCondonarConfirm by remember { mutableStateOf(false) }
 
@@ -1649,6 +1660,7 @@ private fun RepayOrManageDebtContent(
         AuraDatePickerChip(
             selectedDate = selectedDate,
             onDateSelected = { selectedDate = it },
+            periodos = periodos,
             testTag = "repay_date_selector"
         )
     }

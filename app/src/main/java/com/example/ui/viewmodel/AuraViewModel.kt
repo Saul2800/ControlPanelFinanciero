@@ -6,6 +6,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.database.AppDatabase
 import com.example.data.model.ArqueoEntity
+import com.example.data.model.AuditLogEntity
 import com.example.data.model.CategoriaEntity
 import com.example.data.model.CompromisoMesEntity
 import com.example.data.model.CuentaEntity
@@ -25,6 +26,7 @@ import com.example.data.network.CloudflareSyncService
 import com.example.data.repository.AuraRepository
 import com.example.data.repository.BackupAuditResult
 import com.example.data.repository.DeleteResolutionMode
+import com.example.data.repository.MovementImpactPreview
 import com.example.ui.components.getCurrentSystemMonth
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -48,6 +50,7 @@ enum class ActiveSheet {
     INGRESO,
     MOVER_REASIGNAR,
     CUADRAR,
+    EDITAR_MOVIMIENTO,
     NUEVO_DUENO,
     EDITAR_DUENO,
     NUEVA_CUENTA,
@@ -55,11 +58,28 @@ enum class ActiveSheet {
     NUEVO_PRESUPUESTO,
     EDITAR_PRESUPUESTO,
     NUEVA_CATEGORIA,
+    ADMINISTRAR_CATEGORIAS,
     NUEVO_GASTO_FIJO,
+    EDITAR_GASTO_FIJO,
     CUENTA_DETALLE,
     PRESUPUESTO_DETALLE,
     GASTOS_FIJOS_LISTA,
     PENDIENTES_LISTA
+}
+
+sealed class PendingMovementAction {
+    abstract val preview: MovementImpactPreview
+
+    data class Edit(
+        val updatedMovimiento: MovimientoEntity,
+        override val preview: MovementImpactPreview
+    ) : PendingMovementAction()
+
+    data class Cancel(
+        val movimientoId: Long,
+        val onComplete: ((Boolean) -> Unit)? = null,
+        override val preview: MovementImpactPreview
+    ) : PendingMovementAction()
 }
 
 data class AuraUiState(
@@ -69,10 +89,14 @@ data class AuraUiState(
     val presupuestos: List<PresupuestoResumen> = emptyList(),
     val categorias: List<CategoriaEntity> = emptyList(),
     val compromisos: List<CompromisoMesEntity> = emptyList(),
+    val overdueCompromisos: List<CompromisoMesEntity> = emptyList(),
+    val allCompromisos: List<CompromisoMesEntity> = emptyList(),
+    val oldestOpenMonth: String? = null,
     val movimientos: List<MovimientoEntity> = emptyList(),
     val gastosFijos: List<GastoFijoEntity> = emptyList(),
     val arqueos: List<ArqueoEntity> = emptyList(),
     val periodos: List<PeriodoContableEntity> = emptyList(),
+    val auditLogs: List<AuditLogEntity> = emptyList(),
     val saldos4D: List<Saldo4D> = emptyList(),
     val deudaCruzada: DeudaCruzada? = null,
     val deudasCruzadas: List<DeudaRelacionDetalle> = emptyList(),
@@ -95,6 +119,9 @@ data class AuraUiState(
     val selectedPresupuestoId: Long? = null,
     val selectedDuenoIdForEdit: Long? = null,
     val selectedDuenoFilterId: Long? = null,
+    val selectedMovimientoForEdit: MovimientoEntity? = null,
+    val selectedGastoFijoForEdit: GastoFijoEntity? = null,
+    val pendingMovementAction: PendingMovementAction? = null,
     val toastMessage: String? = null
 )
 
@@ -138,20 +165,38 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             val ledgerFlow = combine(
                 mesFlow,
                 repository.getAllMovimientos(),
-                mesFlow.flatMapLatest { repository.getCompromisosPorMes(it) },
+                repository.allCompromisos,
                 repository.arqueos,
                 repository.periodos
-            ) { mes, movs, comps, arqueos, periodos ->
-                LedgerSnapshot(mes, movs, comps, arqueos, periodos)
+            ) { mes, movs, allComps, arqueos, periodos ->
+                LedgerSnapshot(mes, movs, allComps, arqueos, periodos)
             }
 
-            combine(catalogFlow, ledgerFlow, repository.syncConfig) { cat, ledger, config ->
-                Triple(cat, ledger, config)
-            }.collect { (cat, ledger, config) ->
+            combine(
+                catalogFlow,
+                ledgerFlow,
+                repository.syncConfig,
+                repository.auditLogs
+            ) { cat, ledger, config, auditLogs ->
+                FullSnapshot(cat, ledger, config, auditLogs)
+            }.collect { (cat, ledger, config, auditLogs) ->
                 val paridad = config?.paridadUsdMxn ?: 20.45
                 val baseCurrency = config?.divisaBase ?: "MXN"
+                val monthComps = ledger.allCompromisos.filter { it.mesContable == ledger.mes }
+                val overdueComps = ledger.allCompromisos
+                    .filter { it.estado == "PENDIENTE" && it.mesContable < ledger.mes }
+                    .sortedWith(compareBy({ it.mesContable }, { it.diaVencimiento }))
+
+                val monthRegex = Regex("^\\d{4}-(0[1-9]|1[0-2])$")
+                val closedSet = ledger.periodos.filter { it.estado == "CERRADO" }.map { it.mesContable }.toSet()
+                val oldestOpen = buildSet {
+                    ledger.periodos.forEach { if (it.mesContable.matches(monthRegex)) add(it.mesContable) }
+                    ledger.movimientos.forEach { if (it.mesContable.matches(monthRegex)) add(it.mesContable) }
+                    ledger.allCompromisos.forEach { if (it.mesContable.matches(monthRegex)) add(it.mesContable) }
+                }.filter { it <= ledger.mes && it !in closedSet }.minOrNull()
+
                 val saldos4D = repository.calculateSaldos4D(ledger.movimientos)
-                val cuentasRes = repository.calculateCuentasResumen(cat.cuentas, saldos4D, ledger.compromisos)
+                val cuentasRes = repository.calculateCuentasResumen(cat.cuentas, saldos4D, monthComps)
                 val presupuestosRes = repository.calculatePresupuestosResumen(
                     cat.destinos,
                     cat.duenos,
@@ -166,7 +211,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     cat.duenos,
                     cat.cuentas,
                     saldos4D,
-                    ledger.compromisos,
+                    monthComps,
                     ledger.movimientos,
                     presupuestosRes,
                     ledger.mes,
@@ -214,11 +259,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         duenos = duenosRes,
                         presupuestos = presupuestosRes,
                         categorias = cat.categorias,
-                        compromisos = ledger.compromisos,
+                        compromisos = monthComps,
+                        overdueCompromisos = overdueComps,
+                        allCompromisos = ledger.allCompromisos,
+                        oldestOpenMonth = oldestOpen,
                         movimientos = ledger.movimientos,
                         gastosFijos = cat.gastosFijos,
                         arqueos = ledger.arqueos,
                         periodos = ledger.periodos,
+                        auditLogs = auditLogs,
                         saldos4D = saldos4D,
                         deudaCruzada = deuda,
                         deudasCruzadas = deudasCruzadas,
@@ -242,10 +291,17 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val gastosFijos: List<GastoFijoEntity>
     )
 
+    private data class FullSnapshot(
+        val cat: CatalogSnapshot,
+        val ledger: LedgerSnapshot,
+        val config: SyncConfigEntity?,
+        val auditLogs: List<AuditLogEntity>
+    )
+
     private data class LedgerSnapshot(
         val mes: String,
         val movimientos: List<MovimientoEntity>,
-        val compromisos: List<CompromisoMesEntity>,
+        val allCompromisos: List<CompromisoMesEntity>,
         val arqueos: List<ArqueoEntity>,
         val periodos: List<PeriodoContableEntity>
     )
@@ -266,6 +322,24 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun openEditMovimiento(movimiento: MovimientoEntity) {
+        _uiState.update {
+            it.copy(
+                selectedMovimientoForEdit = movimiento,
+                activeSheet = ActiveSheet.EDITAR_MOVIMIENTO
+            )
+        }
+    }
+
+    fun openEditGastoFijo(gastoFijo: GastoFijoEntity) {
+        _uiState.update {
+            it.copy(
+                selectedGastoFijoForEdit = gastoFijo,
+                activeSheet = ActiveSheet.EDITAR_GASTO_FIJO
+            )
+        }
+    }
+
     fun openMoveOrLoanSheet(
         initialTab: Int = 0,
         loanMode: Int = 0,
@@ -282,7 +356,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeSheet() {
-        _uiState.update { it.copy(activeSheet = ActiveSheet.NONE) }
+        _uiState.update {
+            it.copy(
+                activeSheet = ActiveSheet.NONE,
+                selectedMovimientoForEdit = null,
+                selectedGastoFijoForEdit = null
+            )
+        }
     }
 
     fun setDuenoFilter(duenoId: Long?) {
@@ -491,7 +571,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             )
             res.onSuccess {
                 closeSheet()
-                showToast("Cuenta cuadrada y arqueo registrado")
+                showToast("Cuenta cuadrada con éxito")
                 triggerAutoSyncIfEnabled()
             }.onFailure { err ->
                 showToast(err.message ?: "No se pudo cuadrar la cuenta")
@@ -501,7 +581,24 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     fun pagarCompromiso(compromisoId: Long) {
         viewModelScope.launch {
-            val res = repository.pagarCompromiso(compromisoId, _uiState.value.mesContable)
+            val state = _uiState.value
+            val comp = state.allCompromisos.find { it.id == compromisoId }
+                ?: state.compromisos.find { it.id == compromisoId }
+            val today = todayDateStr()
+            val todayMes = today.substring(0, 7)
+            val isOriginClosed = comp != null && com.example.ui.components.isMesCerrado(comp.mesContable, state.periodos)
+            val isDifferentMonth = comp != null && comp.mesContable != state.mesContable
+            val targetMes = if (isOriginClosed || isDifferentMonth || com.example.ui.components.isMesCerrado(state.mesContable, state.periodos)) {
+                todayMes
+            } else {
+                state.mesContable
+            }
+            val targetFecha = if (targetMes == todayMes) {
+                today
+            } else {
+                com.example.ui.components.defaultDateForMes(targetMes)
+            }
+            val res = repository.pagarCompromiso(compromisoId, targetMes, fecha = targetFecha)
             res.onSuccess {
                 showToast("Compromiso liquidado exitosamente")
                 triggerAutoSyncIfEnabled()
@@ -619,23 +716,112 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
-    fun cancelarMovimiento(movimientoId: Long, onComplete: ((Boolean) -> Unit)? = null) {
+    fun requestUpdateMovimiento(updated: MovimientoEntity) {
         viewModelScope.launch {
-            val res = repository.cancelarMovimiento(movimientoId)
-            res.onSuccess {
-                showToast("Movimiento cancelado y fondos revertidos")
-                triggerAutoSyncIfEnabled()
-                onComplete?.invoke(true)
+            val previewRes = repository.previewUpdateMovimiento(updated)
+            previewRes.onSuccess { preview ->
+                if (preview.isBlocked) {
+                    showToast(preview.blockReason ?: "No se puede editar este movimiento")
+                } else if (preview.requiresDoubleConfirm) {
+                    _uiState.update {
+                        it.copy(pendingMovementAction = PendingMovementAction.Edit(updated, preview))
+                    }
+                } else {
+                    repository.updateMovimiento(updated, forceAllowNegative = false)
+                        .onSuccess {
+                            closeSheet()
+                            showToast("Movimiento actualizado con éxito")
+                            triggerAutoSyncIfEnabled()
+                        }
+                        .onFailure { err ->
+                            showToast(err.message ?: "No se pudo actualizar el movimiento")
+                        }
+                }
             }.onFailure { err ->
-                showToast(err.message ?: "No se pudo cancelar el movimiento")
+                showToast(err.message ?: "No se pudo validar el movimiento")
+            }
+        }
+    }
+
+    fun requestCancelMovement(movimientoId: Long, onComplete: ((Boolean) -> Unit)? = null) {
+        viewModelScope.launch {
+            val previewRes = repository.previewCancelarMovimiento(movimientoId)
+            previewRes.onSuccess { preview ->
+                if (preview.isBlocked) {
+                    showToast(preview.blockReason ?: "No se puede cancelar este movimiento")
+                    onComplete?.invoke(false)
+                } else if (preview.requiresDoubleConfirm) {
+                    _uiState.update {
+                        it.copy(
+                            pendingMovementAction = PendingMovementAction.Cancel(movimientoId, onComplete, preview)
+                        )
+                    }
+                } else {
+                    repository.cancelarMovimiento(movimientoId, forceAllowNegative = false)
+                        .onSuccess {
+                            showToast("Movimiento cancelado y fondos revertidos")
+                            triggerAutoSyncIfEnabled()
+                            onComplete?.invoke(true)
+                        }
+                        .onFailure { err ->
+                            showToast(err.message ?: "No se pudo cancelar el movimiento")
+                            onComplete?.invoke(false)
+                        }
+                }
+            }.onFailure { err ->
+                showToast(err.message ?: "No se pudo validar la cancelación")
                 onComplete?.invoke(false)
             }
         }
     }
 
-    fun cerrarMesContable() {
+    fun confirmPendingMovementActionForce() {
+        val pending = _uiState.value.pendingMovementAction ?: return
+        _uiState.update { it.copy(pendingMovementAction = null) }
         viewModelScope.launch {
-            val res = repository.cerrarMesContable(_uiState.value.mesContable)
+            when (pending) {
+                is PendingMovementAction.Edit -> {
+                    repository.updateMovimiento(pending.updatedMovimiento, forceAllowNegative = true)
+                        .onSuccess {
+                            closeSheet()
+                            showToast("Movimiento actualizado (saldo negativo aceptado)")
+                            triggerAutoSyncIfEnabled()
+                        }
+                        .onFailure { err ->
+                            showToast(err.message ?: "No se pudo actualizar el movimiento")
+                        }
+                }
+                is PendingMovementAction.Cancel -> {
+                    repository.cancelarMovimiento(pending.movimientoId, forceAllowNegative = true)
+                        .onSuccess {
+                            showToast("Movimiento cancelado (saldo negativo aceptado)")
+                            triggerAutoSyncIfEnabled()
+                            pending.onComplete?.invoke(true)
+                        }
+                        .onFailure { err ->
+                            showToast(err.message ?: "No se pudo cancelar el movimiento")
+                            pending.onComplete?.invoke(false)
+                        }
+                }
+            }
+        }
+    }
+
+    fun dismissPendingMovementAction() {
+        val pending = _uiState.value.pendingMovementAction
+        if (pending is PendingMovementAction.Cancel) {
+            pending.onComplete?.invoke(false)
+        }
+        _uiState.update { it.copy(pendingMovementAction = null) }
+    }
+
+    fun cancelarMovimiento(movimientoId: Long, onComplete: ((Boolean) -> Unit)? = null) {
+        requestCancelMovement(movimientoId, onComplete)
+    }
+
+    fun cerrarMesContable(targetMes: String = _uiState.value.mesContable) {
+        viewModelScope.launch {
+            val res = repository.cerrarMesContable(targetMes)
             res.onSuccess { msg ->
                 showToast(msg)
                 triggerAutoSyncIfEnabled()
@@ -1159,6 +1345,30 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun updateCategoria(categoriaId: Long, nombre: String, tipo: String, icono: String) {
+        viewModelScope.launch {
+            val res = repository.updateCategoria(categoriaId, nombre, tipo, icono)
+            res.onSuccess {
+                showToast("Categoría '${nombre.trim()}' actualizada")
+                triggerAutoSyncIfEnabled()
+            }.onFailure { err ->
+                showToast(err.message ?: "No se pudo actualizar la categoría")
+            }
+        }
+    }
+
+    fun deleteCategoria(categoriaId: Long, replacementCategoriaId: Long? = null) {
+        viewModelScope.launch {
+            val res = repository.deleteCategoria(categoriaId, replacementCategoriaId)
+            res.onSuccess {
+                showToast("Categoría eliminada del catálogo")
+                triggerAutoSyncIfEnabled()
+            }.onFailure { err ->
+                showToast(err.message ?: "No se pudo eliminar la categoría")
+            }
+        }
+    }
+
     fun createGastoFijo(
         nombre: String,
         monto: Double,
@@ -1190,6 +1400,42 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             openSheet(ActiveSheet.GASTOS_FIJOS_LISTA)
             showToast("Plantilla '$nombre' creada y programada")
             triggerAutoSyncIfEnabled()
+        }
+    }
+
+    fun updateGastoFijo(
+        gastoFijoId: Long,
+        nombre: String,
+        monto: Double,
+        diaVencimiento: Int,
+        cuentaSugeridaId: Long,
+        duenoId: Long,
+        destinoId: Long,
+        categoriaId: Long,
+        frecuenciaMeses: Int = 1
+    ) {
+        val mes = _uiState.value.mesContable
+        viewModelScope.launch {
+            val res = repository.updateGastoFijo(
+                gastoFijoId = gastoFijoId,
+                nombre = nombre,
+                monto = monto,
+                diaVencimiento = diaVencimiento,
+                cuentaSugeridaId = cuentaSugeridaId,
+                duenoId = duenoId,
+                destinoId = destinoId,
+                categoriaId = categoriaId,
+                frecuenciaMeses = frecuenciaMeses,
+                mesContable = mes
+            )
+            res.onSuccess {
+                _uiState.update { it.copy(selectedGastoFijoForEdit = null) }
+                openSheet(ActiveSheet.GASTOS_FIJOS_LISTA)
+                showToast("Plantilla '$nombre' actualizada")
+                triggerAutoSyncIfEnabled()
+            }.onFailure { err ->
+                showToast(err.message ?: "No se pudo actualizar la plantilla")
+            }
         }
     }
 

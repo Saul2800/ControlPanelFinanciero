@@ -81,7 +81,7 @@ object SeedData {
         val catTelecom = dao.insertCategoria(CategoriaEntity(id = 6, usuarioId = 1, nombre = "Telecomunicaciones / Fibra", tipo = "GASTO", icono = "wifi"))
         val catNomina = dao.insertCategoria(CategoriaEntity(id = 7, usuarioId = 1, nombre = "Sueldo / Nómina", tipo = "INGRESO", icono = "work"))
         val catInversion = dao.insertCategoria(CategoriaEntity(id = 8, usuarioId = 1, nombre = "Rendimientos / Inversión", tipo = "INGRESO", icono = "trending_up"))
-        val catArqueo = dao.insertCategoria(CategoriaEntity(id = 9, usuarioId = 1, nombre = "Ajuste de Arqueo", tipo = "AMBOS", icono = "fact_check"))
+        val catArqueo = dao.insertCategoria(CategoriaEntity(id = 9, usuarioId = 1, nombre = "Ajuste al cuadrar", tipo = "AMBOS", icono = "fact_check"))
 
         // 5. Plantillas de Gastos Fijos
         dao.insertGastoFijo(GastoFijoEntity(id = 1, usuarioId = 1, nombre = "CFE Electricidad", montoEstimado = 890.0, diaVencimiento = 10, cuentaSugeridaId = cuentaBbvaId, duenoId = duenoFamiliarId, destinoId = pFamiliarServicios, categoriaId = catServicios))

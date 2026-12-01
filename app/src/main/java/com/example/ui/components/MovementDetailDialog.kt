@@ -25,8 +25,10 @@ import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Handshake
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Undo
@@ -57,6 +59,7 @@ import com.example.data.model.CategoriaEntity
 import com.example.data.model.CuentaResumen
 import com.example.data.model.DuenoResumen
 import com.example.data.model.MovimientoEntity
+import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
@@ -77,8 +80,10 @@ fun MovementDetailDialog(
     cuentas: List<CuentaResumen>,
     presupuestos: List<PresupuestoResumen>,
     categorias: List<CategoriaEntity> = emptyList(),
+    periodos: List<PeriodoContableEntity> = emptyList(),
     baseCurrency: String = "MXN",
     onDismiss: () -> Unit,
+    onEditMovement: ((MovimientoEntity) -> Unit)? = null,
     onCancelMovement: (Long) -> Unit
 ) {
     var showConfirmCancel by remember { mutableStateOf(false) }
@@ -99,6 +104,10 @@ fun MovementDetailDialog(
     val isLiquidacion = movimiento.tipoMovimiento == "LIQUIDACION_PRESTAMO"
     val isReasignacion = movimiento.tipoMovimiento == "REASIGNACION"
     val isMovInterno = movimiento.tipoMovimiento == "MOVIMIENTO_INTERNO"
+    val isClosedPeriod = isMesCerrado(movimiento.mesContable, periodos)
+    val isEditable = !isClosedPeriod && movimiento.tipoMovimiento in setOf(
+        "GASTO", "INGRESO", "MOVIMIENTO_INTERNO", "REASIGNACION", "PRESTAMO_FAMILIAR", "LIQUIDACION_PRESTAMO"
+    )
 
     val (badgeIcon: ImageVector, badgeColor: Color, badgeLabel: String) = when {
         isGasto -> Triple(Icons.Default.ArrowUpward, DebtAlertRed, "Gasto")
@@ -211,6 +220,27 @@ fun MovementDetailDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (isClosedPeriod) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ContainerHigh)
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                            .testTag("closed_period_readonly_banner"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.Lock, contentDescription = null, tint = SecondarySky, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            "Mes cerrado • Solo lectura (no editable ni eliminable)",
+                            color = SecondarySky,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
                 // Header amount card
                 Box(
                     modifier = Modifier
@@ -340,18 +370,36 @@ fun MovementDetailDialog(
             }
         },
         confirmButton = {
-            Button(
-                onClick = { showConfirmCancel = true },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = DebtAlertRed,
-                    contentColor = TextPrimary
-                ),
-                shape = RoundedCornerShape(8.dp),
-                modifier = Modifier.testTag("open_cancel_movement_confirm_btn")
-            ) {
-                Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Cancelar Movimiento", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            if (!isClosedPeriod) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (isEditable && onEditMovement != null) {
+                        OutlinedButton(
+                            onClick = {
+                                onDismiss()
+                                onEditMovement(movimiento)
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.testTag("edit_movement_btn")
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = null, tint = SecondarySky, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Editar", color = SecondarySky, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                    Button(
+                        onClick = { showConfirmCancel = true },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = DebtAlertRed,
+                            contentColor = TextPrimary
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.testTag("open_cancel_movement_confirm_btn")
+                    ) {
+                        Icon(Icons.Default.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Deshacer", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
             }
         },
         dismissButton = {

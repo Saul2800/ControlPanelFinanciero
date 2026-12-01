@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CuentaResumen
 import com.example.data.model.DuenoResumen
+import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.belongsToOwner
 import com.example.ui.theme.BaseSurfaceDark
@@ -79,6 +80,7 @@ fun ReconcileSheet(
     duenos: List<DuenoResumen>,
     presupuestos: List<PresupuestoResumen>,
     mesContable: String = getCurrentSystemMonth(),
+    periodos: List<PeriodoContableEntity> = emptyList(),
     onDismiss: () -> Unit,
     onConfirm: (
         cuentaId: Long,
@@ -114,7 +116,9 @@ fun ReconcileSheet(
     }
     var nota by remember { mutableStateOf("") }
 
-    var selectedDate by remember(mesContable) { mutableStateOf(defaultDateForMes(mesContable)) }
+    var selectedDate by remember(mesContable, periodos) {
+        mutableStateOf(defaultOpenDateForMes(mesContable, periodos))
+    }
     var showCuentaMenu by remember { mutableStateOf(false) }
     var showDuenoMenu by remember { mutableStateOf(false) }
     var showDestinoMenu by remember { mutableStateOf(false) }
@@ -170,8 +174,8 @@ fun ReconcileSheet(
         if (!canReconcile) {
             EmptyStateCard(
                 icon = Icons.Default.FactCheck,
-                title = "Sin cuentas para auditar",
-                subtitle = "Crea al menos 1 Dueño, 1 Cuenta y 1 Apartado para realizar un arqueo físico.",
+                title = "Sin cuentas para revisar",
+                subtitle = "Crea al menos 1 Dueño, 1 Cuenta y 1 Apartado para cuadrar una cuenta.",
                 actionLabel = "Entendido",
                 onAction = onDismiss
             )
@@ -471,10 +475,11 @@ fun ReconcileSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("CONTEXTO DEL ARQUEO", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("DETALLES DEL CUADRE", color = TextSecondary, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     AuraDatePickerChip(
                         selectedDate = selectedDate,
                         onDateSelected = { selectedDate = it },
+                        periodos = periodos,
                         testTag = "reconcile_date_selector"
                     )
                 }

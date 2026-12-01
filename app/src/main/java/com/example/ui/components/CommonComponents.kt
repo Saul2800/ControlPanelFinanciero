@@ -83,6 +83,7 @@ import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
@@ -319,6 +320,28 @@ fun formatAuraDateLabel(fecha: String): String {
     }
 }
 
+fun latestClosedMonth(periodos: List<PeriodoContableEntity>): String? =
+    periodos.filter { it.estado == "CERRADO" }.maxOfOrNull { it.mesContable }
+
+fun isMesCerrado(mesContable: String, periodos: List<PeriodoContableEntity>): Boolean {
+    if (!mesContable.matches(Regex("^\\d{4}-(0[1-9]|1[0-2])$"))) return false
+    if (periodos.any { it.mesContable == mesContable && it.estado == "CERRADO" }) return true
+    val latestClosed = latestClosedMonth(periodos)
+    return latestClosed != null && mesContable <= latestClosed
+}
+
+fun defaultOpenDateForMes(mesContable: String, periodos: List<PeriodoContableEntity>): String {
+    if (!isMesCerrado(mesContable, periodos)) return defaultDateForMes(mesContable)
+    val currentMes = getCurrentSystemMonth()
+    if (!isMesCerrado(currentMes, periodos)) return getTodayDateStr()
+    val latestClosed = latestClosedMonth(periodos)
+    return if (latestClosed != null) {
+        defaultDateForMes(shiftMesContable(latestClosed, 1))
+    } else {
+        getTodayDateStr()
+    }
+}
+
 @Composable
 fun rememberDismissKeyboard(): () -> Unit {
     val focusManager = LocalFocusManager.current
@@ -337,19 +360,31 @@ fun AuraDatePickerChip(
     selectedDate: String,
     onDateSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
+    periodos: List<PeriodoContableEntity> = emptyList(),
+    maxAllowedMonth: String = getCurrentSystemMonth(),
+    enabled: Boolean = true,
     testTag: String = "date_picker_chip",
     onBeforeOpen: () -> Unit = {}
 ) {
     val dismissKeyboard = rememberDismissKeyboard()
     var showPicker by remember { mutableStateOf(false) }
 
+    val effectiveMaxMonth = remember(maxAllowedMonth, selectedDate) {
+        val current = getCurrentSystemMonth()
+        maxOf(maxAllowedMonth, current)
+    }
+
     Box(
         modifier = modifier
             .heightIn(min = 38.dp)
             .clip(RoundedCornerShape(20.dp))
-            .background(CardCerulean)
-            .border(1.dp, SecondarySky.copy(alpha = 0.4f), RoundedCornerShape(20.dp))
-            .clickable {
+            .background(if (enabled) CardCerulean else ContainerHigh.copy(alpha = 0.6f))
+            .border(
+                1.dp,
+                if (enabled) SecondarySky.copy(alpha = 0.4f) else TextMuted.copy(alpha = 0.25f),
+                RoundedCornerShape(20.dp)
+            )
+            .clickable(enabled = enabled) {
                 dismissKeyboard()
                 onBeforeOpen()
                 showPicker = true
@@ -359,22 +394,58 @@ fun AuraDatePickerChip(
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.CalendarToday, contentDescription = "Cambiar fecha", tint = SecondarySky, modifier = Modifier.size(13.dp))
+            Icon(
+                Icons.Default.CalendarToday,
+                contentDescription = if (enabled) "Cambiar fecha" else "Fecha bloqueada",
+                tint = if (enabled) SecondarySky else TextMuted,
+                modifier = Modifier.size(13.dp)
+            )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
                 text = formatAuraDateLabel(selectedDate),
-                color = TextPrimary,
+                color = if (enabled) TextPrimary else TextMuted,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold
             )
-            Spacer(modifier = Modifier.width(2.dp))
-            Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp))
+            if (enabled) {
+                Spacer(modifier = Modifier.width(2.dp))
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(14.dp))
+            }
         }
     }
 
-    if (showPicker) {
+    if (showPicker && enabled) {
+        val minSelectableYear = remember(periodos) {
+            latestClosedMonth(periodos)?.take(4)?.toIntOrNull() ?: 2000
+        }
+        val maxSelectableYear = remember(effectiveMaxMonth) {
+            effectiveMaxMonth.take(4).toIntOrNull() ?: 2100
+        }
+        val selectableDates = remember(periodos, effectiveMaxMonth, minSelectableYear, maxSelectableYear) {
+            object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                    val dateStr = utcMillisToDateStr(utcTimeMillis)
+                    val mes = if (dateStr.length >= 7) dateStr.substring(0, 7) else return true
+                    return !isMesCerrado(mes, periodos) && mes <= effectiveMaxMonth
+                }
+
+                override fun isSelectableYear(year: Int): Boolean {
+                    return year in minSelectableYear..maxSelectableYear
+                }
+            }
+        }
+        val initialMillis = remember(selectedDate, periodos) {
+            val safeDate = if (isMesCerrado(selectedDate.take(7), periodos)) {
+                defaultOpenDateForMes(effectiveMaxMonth, periodos)
+            } else {
+                selectedDate
+            }
+            dateStrToUtcMillis(safeDate)
+        }
         val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = dateStrToUtcMillis(selectedDate)
+            initialSelectedDateMillis = initialMillis,
+            yearRange = minSelectableYear..maxSelectableYear,
+            selectableDates = selectableDates
         )
         DatePickerDialog(
             onDismissRequest = { showPicker = false },
@@ -383,7 +454,11 @@ fun AuraDatePickerChip(
                 TextButton(
                     onClick = {
                         datePickerState.selectedDateMillis?.let { millis ->
-                            onDateSelected(utcMillisToDateStr(millis))
+                            val picked = utcMillisToDateStr(millis)
+                            val pickedMes = picked.take(7)
+                            if (!isMesCerrado(pickedMes, periodos) && pickedMes <= effectiveMaxMonth) {
+                                onDateSelected(picked)
+                            }
                         }
                         showPicker = false
                     },
@@ -411,6 +486,7 @@ fun AuraDatePickerChip(
                     selectedYearContentColor = OnPrimaryDark,
                     selectedYearContainerColor = PrimaryLime,
                     dayContentColor = TextPrimary,
+                    disabledDayContentColor = TextMuted.copy(alpha = 0.3f),
                     selectedDayContentColor = OnPrimaryDark,
                     selectedDayContainerColor = PrimaryLime,
                     todayContentColor = SecondarySky,
@@ -715,6 +791,7 @@ fun HeroAmountField(
     fontSizeSp: Int = 34,
     autoFocus: Boolean = true,
     autoFocusKey: Any? = Unit,
+    enabled: Boolean = true,
     testTag: String = "hero_amount_input",
     focusRequester: FocusRequester = remember { FocusRequester() }
 ) {
@@ -722,8 +799,8 @@ fun HeroAmountField(
     val focusManager = LocalFocusManager.current
     var hasAutoFocused by remember { mutableStateOf(false) }
 
-    LaunchedEffect(autoFocus) {
-        if (autoFocus && !hasAutoFocused) {
+    LaunchedEffect(autoFocus, enabled) {
+        if (enabled && autoFocus && !hasAutoFocused) {
             hasAutoFocused = true
             if (value.text.isEmpty()) {
                 delay(120)
@@ -739,6 +816,7 @@ fun HeroAmountField(
         verticalAlignment = Alignment.Bottom,
         horizontalArrangement = Arrangement.Center,
         modifier = modifier.clickable(
+            enabled = enabled,
             interactionSource = remember { MutableInteractionSource() },
             indication = null
         ) {
@@ -757,11 +835,15 @@ fun HeroAmountField(
         BasicTextField(
             value = value,
             onValueChange = { next ->
-                onValueChange(sanitizeDecimalAmountValue(next, value))
+                if (enabled) {
+                    onValueChange(sanitizeDecimalAmountValue(next, value))
+                }
             },
+            enabled = enabled,
+            readOnly = !enabled,
             singleLine = true,
             textStyle = TextStyle(
-                color = TextPrimary,
+                color = if (enabled) TextPrimary else TextSecondary,
                 fontSize = fontSizeSp.sp,
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum"

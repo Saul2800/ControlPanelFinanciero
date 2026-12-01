@@ -183,6 +183,35 @@ data class SyncConfigEntity(
     val bloqueoBiometrico: Boolean = false
 )
 
+@Entity(
+    tableName = "audit_logs",
+    indices = [
+        Index(value = ["usuarioId", "fechaHora"]),
+        Index(value = ["duenoPrincipalId"]),
+        Index(value = ["duenoSecundarioId"]),
+        Index(value = ["entidadTipo"])
+    ]
+)
+data class AuditLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val usuarioId: Long = 1,
+    val fechaHora: String,          // 'YYYY-MM-DD HH:mm:ss'
+    val fechaDia: String,           // 'YYYY-MM-DD'
+    val mesContable: String,        // 'YYYY-MM'
+    val accion: String,             // 'CREADO', 'EDITADO', 'CANCELADO', 'ELIMINADO'
+    val entidadTipo: String,        // 'MOVIMIENTO', 'CUENTA', 'APARTADO', 'DUENO', 'CATEGORIA', 'GASTO_FIJO'
+    val entidadId: Long? = null,
+    val titulo: String,
+    val resumenCambio: String,
+    val valorAnterior: String? = null,
+    val valorNuevo: String? = null,
+    val duenoPrincipalId: Long? = null,
+    val duenoSecundarioId: Long? = null,
+    val cuentaId: Long? = null,
+    val destinoId: Long? = null,
+    val huboDobleConfirmacion: Boolean = false
+)
+
 // DTOs y modelos proyectados para la interfaz
 data class Saldo4D(
     val cuentaId: Long,

@@ -3,6 +3,7 @@ package com.example.data.repository
 import com.example.data.dao.AuraDao
 import com.example.data.database.SeedData
 import com.example.data.model.ArqueoEntity
+import com.example.data.model.AuditLogEntity
 import com.example.data.model.CategoriaEntity
 import com.example.data.model.CompromisoMesEntity
 import com.example.data.model.CuentaEntity
@@ -68,6 +69,28 @@ enum class DeleteResolutionMode {
     WRITE_OFF
 }
 
+data class AccountImpactDetail(
+    val duenoId: Long,
+    val duenoNombre: String,
+    val cuentaId: Long,
+    val cuentaNombre: String,
+    val moneda: String,
+    val destinoId: Long?,
+    val destinoNombre: String?,
+    val saldoAntes: Double,
+    val saldoDespues: Double,
+    val isNegativeWarning: Boolean
+)
+
+data class MovementImpactPreview(
+    val isBlocked: Boolean = false,
+    val blockReason: String? = null,
+    val requiresDoubleConfirm: Boolean = false,
+    val impacts: List<AccountImpactDetail> = emptyList(),
+    val affectedOwnerIds: Set<Long> = emptySet(),
+    val linkedMovementsCount: Int = 1
+)
+
 class AuraRepository(private val dao: AuraDao) {
 
     val cuentas: Flow<List<CuentaEntity>> = dao.getCuentasActivas()
@@ -79,6 +102,7 @@ class AuraRepository(private val dao: AuraDao) {
     val periodos: Flow<List<PeriodoContableEntity>> = dao.getPeriodos()
     val allCompromisos: Flow<List<CompromisoMesEntity>> = dao.getAllCompromisos()
     val syncConfig: Flow<SyncConfigEntity?> = dao.getSyncConfig()
+    val auditLogs: Flow<List<AuditLogEntity>> = dao.getAuditLogs()
 
     fun getAllMovimientos(): Flow<List<MovimientoEntity>> = dao.getAllMovimientos()
 
@@ -100,6 +124,7 @@ class AuraRepository(private val dao: AuraDao) {
     }
 
     suspend fun resetDatabase() = withContext(Dispatchers.IO) {
+        dao.clearAuditLogs()
         dao.clearMovimientos()
         dao.clearCompromisos()
         dao.clearGastosFijos()
@@ -117,8 +142,51 @@ class AuraRepository(private val dao: AuraDao) {
     }
 
     suspend fun reloadDemoData() = withContext(Dispatchers.IO) {
+        dao.clearAuditLogs()
         SeedData.populateDemoData(dao)
     }
+
+    private suspend fun logAudit(
+        accion: String,
+        entidadTipo: String,
+        entidadId: Long? = null,
+        titulo: String,
+        resumenCambio: String,
+        valorAnterior: String? = null,
+        valorNuevo: String? = null,
+        duenoPrincipalId: Long? = null,
+        duenoSecundarioId: Long? = null,
+        cuentaId: Long? = null,
+        destinoId: Long? = null,
+        mesContable: String = SimpleDateFormat("yyyy-MM", Locale.getDefault()).format(Date()),
+        fechaDia: String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date()),
+        huboDobleConfirmacion: Boolean = false
+    ) {
+        val ahora = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+        dao.insertAuditLog(
+            AuditLogEntity(
+                usuarioId = 1,
+                fechaHora = ahora,
+                fechaDia = fechaDia,
+                mesContable = mesContable,
+                accion = accion,
+                entidadTipo = entidadTipo,
+                entidadId = entidadId,
+                titulo = titulo,
+                resumenCambio = resumenCambio,
+                valorAnterior = valorAnterior,
+                valorNuevo = valorNuevo,
+                duenoPrincipalId = duenoPrincipalId,
+                duenoSecundarioId = duenoSecundarioId,
+                cuentaId = cuentaId,
+                destinoId = destinoId,
+                huboDobleConfirmacion = huboDobleConfirmacion
+            )
+        )
+    }
+
+    private fun fmtMoney(amount: Double, moneda: String = "MXN"): String =
+        "$%.2f %s".format(Locale.US, round(amount * 100.0) / 100.0, moneda)
 
     private suspend fun ensurePeriodoAbierto(mesContable: String) {
         val current = dao.getPeriodos().first().find { it.mesContable == mesContable }
@@ -128,10 +196,16 @@ class AuraRepository(private val dao: AuraDao) {
     }
 
     private suspend fun requirePeriodoAbierto(mesContable: String): String? {
-        val current = dao.getPeriodos().first().find { it.mesContable == mesContable }
-        return if (current?.estado == "CERRADO") {
-            "El periodo $mesContable está cerrado y no admite modificaciones."
-        } else null
+        val periodosList = dao.getPeriodos().first()
+        val current = periodosList.find { it.mesContable == mesContable }
+        if (current?.estado == "CERRADO") {
+            return "El periodo $mesContable está cerrado y no admite modificaciones."
+        }
+        val latestClosed = periodosList.filter { it.estado == "CERRADO" }.maxOfOrNull { it.mesContable }
+        if (latestClosed != null && mesContable <= latestClosed) {
+            return "El periodo $mesContable ya quedó atrás de un mes cerrado ($latestClosed) y no admite modificaciones."
+        }
+        return null
     }
 
     // --- CÁLCULO DEL LIBRO MAYOR EN 4 COORDENADAS ---
@@ -522,18 +596,33 @@ class AuraRepository(private val dao: AuraDao) {
         filterCuentaId: Long? = null,
         filterPresupuestoId: Long? = null,
         paridadUsdMxn: Double = 20.45,
-        baseCurrency: String = "MXN"
+        baseCurrency: String = "MXN",
+        filterDuenoIds: Set<Long>? = null,
+        filterCuentaIds: Set<Long>? = null,
+        filterPresupuestoIds: Set<Long>? = null
     ): CumulativeSavingsStats {
         fun matchesFilter(m: MovimientoEntity): Boolean {
-            val ownerOk = filterDuenoId == null ||
-                m.duenoOrigenId == filterDuenoId ||
-                m.duenoDestinoId == filterDuenoId
-            val accOk = filterCuentaId == null ||
-                m.cuentaOrigenId == filterCuentaId ||
-                m.cuentaDestinoId == filterCuentaId
-            val presOk = filterPresupuestoId == null ||
-                m.destinoOrigenId == filterPresupuestoId ||
-                m.destinoDestinoId == filterPresupuestoId
+            val ownerOk = when {
+                filterDuenoIds != null -> filterDuenoIds.isEmpty() ||
+                    (m.duenoOrigenId != null && m.duenoOrigenId in filterDuenoIds) ||
+                    (m.duenoDestinoId != null && m.duenoDestinoId in filterDuenoIds)
+                filterDuenoId != null -> m.duenoOrigenId == filterDuenoId || m.duenoDestinoId == filterDuenoId
+                else -> true
+            }
+            val accOk = when {
+                filterCuentaIds != null -> filterCuentaIds.isEmpty() ||
+                    (m.cuentaOrigenId != null && m.cuentaOrigenId in filterCuentaIds) ||
+                    (m.cuentaDestinoId != null && m.cuentaDestinoId in filterCuentaIds)
+                filterCuentaId != null -> m.cuentaOrigenId == filterCuentaId || m.cuentaDestinoId == filterCuentaId
+                else -> true
+            }
+            val presOk = when {
+                filterPresupuestoIds != null -> filterPresupuestoIds.isEmpty() ||
+                    (m.destinoOrigenId != null && m.destinoOrigenId in filterPresupuestoIds) ||
+                    (m.destinoDestinoId != null && m.destinoDestinoId in filterPresupuestoIds)
+                filterPresupuestoId != null -> m.destinoOrigenId == filterPresupuestoId || m.destinoDestinoId == filterPresupuestoId
+                else -> true
+            }
             return ownerOk && accOk && presOk
         }
 
@@ -570,7 +659,10 @@ class AuraRepository(private val dao: AuraDao) {
         filterCuentaId: Long? = null,
         filterPresupuestoId: Long? = null,
         paridadUsdMxn: Double = 20.45,
-        baseCurrency: String = "MXN"
+        baseCurrency: String = "MXN",
+        filterDuenoIds: Set<Long>? = null,
+        filterCuentaIds: Set<Long>? = null,
+        filterPresupuestoIds: Set<Long>? = null
     ): CumulativeCashFlowSeries {
         fun getDaysInMonth(mes: String): Int {
             val parts = mes.split("-")
@@ -586,24 +678,51 @@ class AuraRepository(private val dao: AuraDao) {
 
         fun matchesOrigin(m: MovimientoEntity): Boolean {
             if (m.cuentaOrigenId == null || m.destinoOrigenId == null || m.montoSalida == null) return false
-            val ownerOk = filterDuenoId == null || m.duenoOrigenId == filterDuenoId
-            val accOk = filterCuentaId == null || m.cuentaOrigenId == filterCuentaId
-            val presOk = filterPresupuestoId == null || m.destinoOrigenId == filterPresupuestoId
+            val ownerOk = when {
+                filterDuenoIds != null -> filterDuenoIds.isEmpty() || (m.duenoOrigenId != null && m.duenoOrigenId in filterDuenoIds)
+                filterDuenoId != null -> m.duenoOrigenId == filterDuenoId
+                else -> true
+            }
+            val accOk = when {
+                filterCuentaIds != null -> filterCuentaIds.isEmpty() || (m.cuentaOrigenId != null && m.cuentaOrigenId in filterCuentaIds)
+                filterCuentaId != null -> m.cuentaOrigenId == filterCuentaId
+                else -> true
+            }
+            val presOk = when {
+                filterPresupuestoIds != null -> filterPresupuestoIds.isEmpty() || (m.destinoOrigenId != null && m.destinoOrigenId in filterPresupuestoIds)
+                filterPresupuestoId != null -> m.destinoOrigenId == filterPresupuestoId
+                else -> true
+            }
             return ownerOk && accOk && presOk
         }
 
         fun matchesDest(m: MovimientoEntity): Boolean {
             if (m.cuentaDestinoId == null || m.destinoDestinoId == null || m.montoEntrada == null) return false
-            val ownerOk = filterDuenoId == null || m.duenoDestinoId == filterDuenoId
-            val accOk = filterCuentaId == null || m.cuentaDestinoId == filterCuentaId
-            val presOk = filterPresupuestoId == null || m.destinoDestinoId == filterPresupuestoId
+            val ownerOk = when {
+                filterDuenoIds != null -> filterDuenoIds.isEmpty() || (m.duenoDestinoId != null && m.duenoDestinoId in filterDuenoIds)
+                filterDuenoId != null -> m.duenoDestinoId == filterDuenoId
+                else -> true
+            }
+            val accOk = when {
+                filterCuentaIds != null -> filterCuentaIds.isEmpty() || (m.cuentaDestinoId != null && m.cuentaDestinoId in filterCuentaIds)
+                filterCuentaId != null -> m.cuentaDestinoId == filterCuentaId
+                else -> true
+            }
+            val presOk = when {
+                filterPresupuestoIds != null -> filterPresupuestoIds.isEmpty() || (m.destinoDestinoId != null && m.destinoDestinoId in filterPresupuestoIds)
+                filterPresupuestoId != null -> m.destinoDestinoId == filterPresupuestoId
+                else -> true
+            }
             return ownerOk && accOk && presOk
         }
 
         fun netDeltaForMovement(m: MovimientoEntity): Pair<Double, Double> {
             if (m.tipoMovimiento == "CAMBIO_NOMBRE") return 0.0 to 0.0
             // When unfiltered, ignore cross-owner loan/settlement internal movements that net to 0 on physical cash
-            val noFilter = filterDuenoId == null && filterCuentaId == null && filterPresupuestoId == null
+            val noFilter = (filterDuenoIds == null || filterDuenoIds.isEmpty()) &&
+                (filterCuentaIds == null || filterCuentaIds.isEmpty()) &&
+                (filterPresupuestoIds == null || filterPresupuestoIds.isEmpty()) &&
+                filterDuenoId == null && filterCuentaId == null && filterPresupuestoId == null
             if (noFilter && (m.tipoMovimiento == "PRESTAMO_FAMILIAR" || m.tipoMovimiento == "LIQUIDACION_PRESTAMO" || m.tipoMovimiento == "CIERRE_MES")) {
                 return 0.0 to 0.0
             }
@@ -747,7 +866,23 @@ class AuraRepository(private val dao: AuraDao) {
             )
         )
 
-        dao.insertMovimientos(listToInsert)
+        val insertedIds = dao.insertMovimientos(listToInsert)
+        val cuentaNombre = dao.getCuentaById(cuentaOrigenId)?.nombre ?: "Cuenta"
+        val moneda = dao.getCuentaById(cuentaOrigenId)?.moneda ?: "MXN"
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "MOVIMIENTO",
+            entidadId = insertedIds.lastOrNull(),
+            titulo = "Gasto: ${descripcion.ifBlank { "Sin concepto" }}",
+            resumenCambio = "Gasto de ${fmtMoney(monto, moneda)} desde $cuentaNombre",
+            valorNuevo = "${fmtMoney(monto, moneda)} • $fecha",
+            duenoPrincipalId = duenoOrigenId,
+            duenoSecundarioId = duenoRespaldoId?.takeIf { it != duenoOrigenId },
+            cuentaId = cuentaOrigenId,
+            destinoId = destinoOrigenId,
+            mesContable = mesContable,
+            fechaDia = fecha
+        )
         Result.success(Unit)
     }
 
@@ -780,7 +915,22 @@ class AuraRepository(private val dao: AuraDao) {
                 descripcion = descripcion
             )
         }
-        dao.insertMovimientos(list)
+        val ids = dao.insertMovimientos(list)
+        val cuenta = dao.getCuentaById(cuentaDestinoId)
+        val total = asignaciones.sumOf { it.second }
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "MOVIMIENTO",
+            entidadId = ids.firstOrNull(),
+            titulo = "Ingreso: ${descripcion.ifBlank { "Sin concepto" }}",
+            resumenCambio = "Ingreso de ${fmtMoney(total, cuenta?.moneda ?: "MXN")} en ${cuenta?.nombre ?: "Cuenta"} (${asignaciones.size} apartado${if (asignaciones.size > 1) "s" else ""})",
+            valorNuevo = "${fmtMoney(total, cuenta?.moneda ?: "MXN")} • $fecha",
+            duenoPrincipalId = duenoDestinoId,
+            cuentaId = cuentaDestinoId,
+            destinoId = asignaciones.firstOrNull()?.first,
+            mesContable = mesContable,
+            fechaDia = fecha
+        )
         Result.success(Unit)
     }
 
@@ -819,7 +969,22 @@ class AuraRepository(private val dao: AuraDao) {
             tipoCambio = tipoCambio,
             descripcion = descripcion
         )
-        dao.insertMovimiento(mov)
+        val newId = dao.insertMovimiento(mov)
+        val cOrig = dao.getCuentaById(cuentaOrigenId)
+        val cDest = dao.getCuentaById(cuentaDestinoId)
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "MOVIMIENTO",
+            entidadId = newId,
+            titulo = "Transferencia: ${descripcion.ifBlank { "Entre cuentas" }}",
+            resumenCambio = "${cOrig?.nombre ?: "Origen"} (${fmtMoney(montoOrigen, cOrig?.moneda ?: "MXN")}) → ${cDest?.nombre ?: "Destino"} (${fmtMoney(montoDestino, cDest?.moneda ?: "MXN")})",
+            valorNuevo = "${fmtMoney(montoOrigen, cOrig?.moneda ?: "MXN")} → ${fmtMoney(montoDestino, cDest?.moneda ?: "MXN")}",
+            duenoPrincipalId = duenoId,
+            cuentaId = cuentaOrigenId,
+            destinoId = destinoOrigenId,
+            mesContable = mesContable,
+            fechaDia = fecha
+        )
         Result.success(Unit)
     }
 
@@ -832,7 +997,8 @@ class AuraRepository(private val dao: AuraDao) {
         destinoDestinoId: Long,
         monto: Double,
         descripcion: String,
-        operacionPadreId: String? = null
+        operacionPadreId: String? = null,
+        skipAudit: Boolean = false
     ): Result<Unit> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
         requireCuentaHabilitada(cuentaId)?.let { return@withContext Result.failure(Exception(it)) }
@@ -855,7 +1021,25 @@ class AuraRepository(private val dao: AuraDao) {
             operacionPadreId = operacionPadreId,
             descripcion = descripcion
         )
-        dao.insertMovimiento(mov)
+        val newId = dao.insertMovimiento(mov)
+        if (!skipAudit) {
+            val cuenta = dao.getCuentaById(cuentaId)
+            val dOrig = dao.getDestinoById(destinoOrigenId)?.nombre ?: "Origen"
+            val dDest = dao.getDestinoById(destinoDestinoId)?.nombre ?: "Destino"
+            logAudit(
+                accion = "CREADO",
+                entidadTipo = "MOVIMIENTO",
+                entidadId = newId,
+                titulo = "Reasignación entre apartados",
+                resumenCambio = "$dOrig → $dDest (${fmtMoney(monto, cuenta?.moneda ?: "MXN")})",
+                valorNuevo = fmtMoney(monto, cuenta?.moneda ?: "MXN"),
+                duenoPrincipalId = duenoId,
+                cuentaId = cuentaId,
+                destinoId = destinoDestinoId,
+                mesContable = mesContable,
+                fechaDia = fecha
+            )
+        }
         Result.success(Unit)
     }
 
@@ -889,6 +1073,7 @@ class AuraRepository(private val dao: AuraDao) {
             )
         )
 
+        var ajusteId: Long? = null
         if (kotlin.math.abs(diferencia) >= 0.01) {
             val ajuste = if (diferencia > 0) {
                 MovimientoEntity(
@@ -902,7 +1087,7 @@ class AuraRepository(private val dao: AuraDao) {
                     destinoDestinoId = destinoAbsorbeId,
                     mesDestino = mesContable,
                     montoEntrada = diferencia,
-                    descripcion = "Ajuste de Arqueo (Sobrante): ${nota?.ifBlank { null } ?: "Cuadre físico"}"
+                    descripcion = "Ajuste al cuadrar cuenta (Sobrante): ${nota?.ifBlank { null } ?: "Cuadre físico"}"
                 )
             } else {
                 MovimientoEntity(
@@ -916,11 +1101,27 @@ class AuraRepository(private val dao: AuraDao) {
                     destinoOrigenId = destinoAbsorbeId,
                     mesOrigen = mesContable,
                     montoSalida = kotlin.math.abs(diferencia),
-                    descripcion = "Ajuste de Arqueo (Faltante): ${nota?.ifBlank { null } ?: "Cuadre físico"}"
+                    descripcion = "Ajuste al cuadrar cuenta (Faltante): ${nota?.ifBlank { null } ?: "Cuadre físico"}"
                 )
             }
-            dao.insertMovimiento(ajuste)
+            ajusteId = dao.insertMovimiento(ajuste)
         }
+        val cuenta = dao.getCuentaById(cuentaId)
+        val moneda = cuenta?.moneda ?: "MXN"
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "MOVIMIENTO",
+            entidadId = ajusteId,
+            titulo = "Cuadre de ${cuenta?.nombre ?: "Cuenta"}",
+            resumenCambio = "Teórico ${fmtMoney(saldoTeorico, moneda)} → Físico ${fmtMoney(saldoFisicoReal, moneda)} (Dif: ${fmtMoney(diferencia, moneda)})",
+            valorAnterior = fmtMoney(saldoTeorico, moneda),
+            valorNuevo = fmtMoney(saldoFisicoReal, moneda),
+            duenoPrincipalId = duenoAbsorbeId,
+            cuentaId = cuentaId,
+            destinoId = destinoAbsorbeId,
+            mesContable = mesContable,
+            fechaDia = fecha
+        )
         Result.success(Unit)
     }
 
@@ -929,31 +1130,77 @@ class AuraRepository(private val dao: AuraDao) {
         mesContable: String,
         fecha: String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
     ): Result<Unit> = withContext(Dispatchers.IO) {
-        requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
-        ensurePeriodoAbierto(mesContable)
-        val compromisos = dao.getCompromisosPorMes(mesContable).first()
-        val comp = compromisos.find { it.id == compromisoId }
+        val comp = dao.getAllCompromisos().first().find { it.id == compromisoId }
             ?: return@withContext Result.failure(Exception("Compromiso no encontrado"))
+        if (comp.estado == "PAGADO") {
+            return@withContext Result.failure(Exception("Este compromiso ya fue liquidado"))
+        }
+
+        val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        val normalizedFecha = if (fecha.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) fecha else todayStr
+        val fechaMes = normalizedFecha.substring(0, 7)
+        val isOriginClosed = requirePeriodoAbierto(comp.mesContable) != null
+
+        val targetPaymentMes: String
+        val targetPaymentFecha: String
+        if (isOriginClosed || comp.mesContable != mesContable) {
+            // Compromiso rezagado o liquidado desde otro mes: siempre se registra en el mes abierto de la fecha actual
+            val openFecha = if (requirePeriodoAbierto(fechaMes) == null) normalizedFecha else todayStr
+            targetPaymentFecha = openFecha
+            targetPaymentMes = openFecha.substring(0, 7)
+        } else {
+            // Compromiso dentro de su propio mes aún abierto
+            targetPaymentMes = mesContable
+            targetPaymentFecha = normalizedFecha
+        }
+
+        requirePeriodoAbierto(targetPaymentMes)?.let { return@withContext Result.failure(Exception(it)) }
         requireCuentaHabilitada(comp.cuentaId, "asociada")?.let { return@withContext Result.failure(Exception(it)) }
+        ensurePeriodoAbierto(targetPaymentMes)
+
+        val isRezagado = comp.mesContable != targetPaymentMes
+        val movDesc = if (isRezagado) {
+            "Pago compromiso rezagado (${comp.mesContable}): ${comp.nombre}"
+        } else {
+            "Pago compromiso: ${comp.nombre}"
+        }
 
         val movId = dao.insertMovimiento(
             MovimientoEntity(
                 usuarioId = 1,
-                fechaOperacion = fecha,
-                mesContable = comp.mesContable,
+                fechaOperacion = targetPaymentFecha,
+                mesContable = targetPaymentMes,
                 tipoMovimiento = "GASTO",
                 categoriaId = comp.categoriaId,
                 cuentaOrigenId = comp.cuentaId,
                 duenoOrigenId = comp.duenoId,
                 destinoOrigenId = comp.destinoId,
-                mesOrigen = comp.mesContable,
+                mesOrigen = targetPaymentMes,
                 montoSalida = comp.montoEsperado,
-                descripcion = "Pago compromiso: ${comp.nombre}"
+                descripcion = movDesc
             )
         )
 
         dao.updateCompromisoMes(
             comp.copy(estado = "PAGADO", movimientoId = movId)
+        )
+        val moneda = dao.getCuentaById(comp.cuentaId)?.moneda ?: "MXN"
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "MOVIMIENTO",
+            entidadId = movId,
+            titulo = if (isRezagado) "Pago rezagado: ${comp.nombre}" else "Pago fijo: ${comp.nombre}",
+            resumenCambio = if (isRezagado) {
+                "Compromiso de ${comp.mesContable} liquidado en $targetPaymentFecha por ${fmtMoney(comp.montoEsperado, moneda)}"
+            } else {
+                "Compromiso liquidado por ${fmtMoney(comp.montoEsperado, moneda)}"
+            },
+            valorNuevo = fmtMoney(comp.montoEsperado, moneda),
+            duenoPrincipalId = comp.duenoId,
+            cuentaId = comp.cuentaId,
+            destinoId = comp.destinoId,
+            mesContable = targetPaymentMes,
+            fechaDia = targetPaymentFecha
         )
         Result.success(Unit)
     }
@@ -1051,7 +1298,21 @@ class AuraRepository(private val dao: AuraDao) {
                 montoSalida = monto,
                 descripcion = nota
             )
-            dao.insertMovimientos(listOf(prestamoMov, gastoMov))
+            val ids = dao.insertMovimientos(listOf(prestamoMov, gastoMov))
+            logAudit(
+                accion = "CREADO",
+                entidadTipo = "MOVIMIENTO",
+                entidadId = ids.firstOrNull(),
+                titulo = "Préstamo directo: $nota",
+                resumenCambio = "${fmtMoney(monto, cuentaOrig.moneda)} desde ${cuentaOrig.nombre}",
+                valorNuevo = fmtMoney(monto, cuentaOrig.moneda),
+                duenoPrincipalId = duenoAcreedorId,
+                duenoSecundarioId = duenoDeudorId.takeIf { it != duenoAcreedorId },
+                cuentaId = cuentaAcreedorId,
+                destinoId = destinoAcreedorId,
+                mesContable = mesContable,
+                fechaDia = fecha
+            )
         } else {
             val cDestId = cuentaDeudorId
                 ?: return@withContext Result.failure(Exception("Selecciona la cuenta destino"))
@@ -1089,7 +1350,21 @@ class AuraRepository(private val dao: AuraDao) {
                 pendienteReponer = true,
                 descripcion = nota
             )
-            dao.insertMovimiento(mov)
+            val newId = dao.insertMovimiento(mov)
+            logAudit(
+                accion = "CREADO",
+                entidadTipo = "MOVIMIENTO",
+                entidadId = newId,
+                titulo = "Préstamo: $nota",
+                resumenCambio = "${cuentaOrig.nombre} (${fmtMoney(monto, cuentaOrig.moneda)}) → ${cuentaDest.nombre} (${fmtMoney(montoEntrada, cuentaDest.moneda)})",
+                valorNuevo = fmtMoney(monto, cuentaOrig.moneda),
+                duenoPrincipalId = duenoAcreedorId,
+                duenoSecundarioId = duenoDeudorId.takeIf { it != duenoAcreedorId },
+                cuentaId = cuentaAcreedorId,
+                destinoId = destinoAcreedorId,
+                mesContable = mesContable,
+                fechaDia = fecha
+            )
         }
         Result.success(Unit)
     }
@@ -1191,7 +1466,21 @@ class AuraRepository(private val dao: AuraDao) {
             pendienteReponer = false,
             descripcion = descripcion.trim().ifBlank { "Devolución de préstamo entre dueños" }
         )
-        dao.insertMovimiento(mov)
+        val newId = dao.insertMovimiento(mov)
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "MOVIMIENTO",
+            entidadId = newId,
+            titulo = "Abono a deuda: ${mov.descripcion}",
+            resumenCambio = "${cuentaOrig.nombre} (${fmtMoney(montoSalida, cuentaOrig.moneda)}) → ${cuentaDest.nombre} (${fmtMoney(montoEntrada, cuentaDest.moneda)})",
+            valorNuevo = fmtMoney(montoSalida, cuentaOrig.moneda),
+            duenoPrincipalId = duenoDeudorId,
+            duenoSecundarioId = duenoAcreedorId.takeIf { it != duenoDeudorId },
+            cuentaId = cuentaOrigenId,
+            destinoId = destinoOrigenId,
+            mesContable = mesContable,
+            fechaDia = fecha
+        )
         Result.success(Unit)
     }
 
@@ -1220,7 +1509,19 @@ class AuraRepository(private val dao: AuraDao) {
             pendienteReponer = false,
             descripcion = descripcion.trim().ifBlank { "Condonación y compensación por acuerdo" }
         )
-        dao.insertMovimiento(mov)
+        val newId = dao.insertMovimiento(mov)
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "MOVIMIENTO",
+            entidadId = newId,
+            titulo = "Condonación de deuda",
+            resumenCambio = "${mov.descripcion} (${fmtMoney(monto)})",
+            valorNuevo = fmtMoney(monto),
+            duenoPrincipalId = duenoDeudorId,
+            duenoSecundarioId = duenoAcreedorId.takeIf { it != duenoDeudorId },
+            mesContable = mesContable,
+            fechaDia = fecha
+        )
         Result.success(Unit)
     }
 
@@ -1237,7 +1538,422 @@ class AuraRepository(private val dao: AuraDao) {
         descripcion = "Liquidación y compensación de deuda cruzada"
     )
 
-    suspend fun cancelarMovimiento(movimientoId: Long): Result<Unit> = withContext(Dispatchers.IO) {
+    // --- MOTOR DE SIMULACIÓN Y EDICIÓN RESPONSIVA DE MOVIMIENTOS ---
+
+    private suspend fun simulateMovementChange(
+        oldMovs: List<MovimientoEntity>,
+        proposedMovs: List<MovimientoEntity>,
+        linkedMovementsCount: Int = 1
+    ): MovementImpactPreview {
+        val oldSaldos = calculateSaldos4D(oldMovs)
+        val newSaldos = calculateSaldos4D(proposedMovs)
+
+        val oldByTriple = mutableMapOf<Triple<Long, Long, Long>, Double>()
+        for (s in oldSaldos) {
+            val k = Triple(s.cuentaId, s.duenoId, s.destinoId)
+            oldByTriple[k] = round(((oldByTriple[k] ?: 0.0) + s.saldo) * 100.0) / 100.0
+        }
+        val newByTriple = mutableMapOf<Triple<Long, Long, Long>, Double>()
+        for (s in newSaldos) {
+            val k = Triple(s.cuentaId, s.duenoId, s.destinoId)
+            newByTriple[k] = round(((newByTriple[k] ?: 0.0) + s.saldo) * 100.0) / 100.0
+        }
+
+        val allTriples = oldByTriple.keys + newByTriple.keys
+        val cuentasMap = dao.getAllCuentasRaw().associateBy { it.id }
+        val duenosMap = dao.getAllDuenosRaw().associateBy { it.id }
+        val destinosMap = dao.getAllDestinosRaw().associateBy { it.id }
+
+        val impacts = mutableListOf<AccountImpactDetail>()
+        val affectedOwners = linkedSetOf<Long>()
+
+        for (triple in allTriples) {
+            val before = oldByTriple[triple] ?: 0.0
+            val after = newByTriple[triple] ?: 0.0
+            if (abs(after - before) < 0.005) continue
+
+            val (cId, dId, destId) = triple
+            val cuenta = cuentasMap[cId]
+            val dueno = duenosMap[dId]
+            val dest = destinosMap[destId]
+            val warns = after < -0.005 && after < before - 0.005
+            affectedOwners.add(dId)
+            impacts.add(
+                AccountImpactDetail(
+                    duenoId = dId,
+                    duenoNombre = dueno?.nombre ?: "Dueño #$dId",
+                    cuentaId = cId,
+                    cuentaNombre = cuenta?.nombre ?: "Cuenta #$cId",
+                    moneda = cuenta?.moneda ?: "MXN",
+                    destinoId = destId,
+                    destinoNombre = dest?.nombre ?: "Apartado #$destId",
+                    saldoAntes = before,
+                    saldoDespues = after,
+                    isNegativeWarning = warns
+                )
+            )
+        }
+
+        val sortedImpacts = impacts.sortedWith(
+            compareByDescending<AccountImpactDetail> { it.isNegativeWarning }
+                .thenBy { it.cuentaNombre }
+                .thenBy { it.duenoNombre }
+        )
+        return MovementImpactPreview(
+            isBlocked = false,
+            blockReason = null,
+            requiresDoubleConfirm = sortedImpacts.any { it.isNegativeWarning },
+            impacts = sortedImpacts,
+            affectedOwnerIds = affectedOwners,
+            linkedMovementsCount = linkedMovementsCount
+        )
+    }
+
+    private fun normalizeEditableMovimiento(
+        existing: MovimientoEntity,
+        updated: MovimientoEntity
+    ): Result<MovimientoEntity> {
+        val fecha = updated.fechaOperacion.trim()
+        if (!fecha.matches(Regex("^\\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])$"))) {
+            return Result.failure(Exception("Ingresa una fecha válida con formato YYYY-MM-DD."))
+        }
+        val mesContable = fecha.substring(0, 7)
+
+        return when (existing.tipoMovimiento) {
+            "GASTO" -> {
+                val cOrig = updated.cuentaOrigenId ?: return Result.failure(Exception("Selecciona cuenta de origen"))
+                val dOrig = updated.duenoOrigenId ?: return Result.failure(Exception("Selecciona dueño de origen"))
+                val pOrig = updated.destinoOrigenId ?: return Result.failure(Exception("Selecciona apartado de origen"))
+                val salida = round((updated.montoSalida ?: 0.0) * 100.0) / 100.0
+                if (salida <= 0.0) return Result.failure(Exception("El monto debe ser mayor a $0.00"))
+                Result.success(
+                    existing.copy(
+                        fechaOperacion = fecha,
+                        mesContable = mesContable,
+                        categoriaId = updated.categoriaId,
+                        cuentaOrigenId = cOrig,
+                        duenoOrigenId = dOrig,
+                        destinoOrigenId = pOrig,
+                        mesOrigen = mesContable,
+                        montoSalida = salida,
+                        cuentaDestinoId = null,
+                        duenoDestinoId = null,
+                        destinoDestinoId = null,
+                        mesDestino = null,
+                        montoEntrada = null,
+                        descripcion = updated.descripcion.trim()
+                    )
+                )
+            }
+
+            "INGRESO" -> {
+                val cDest = updated.cuentaDestinoId ?: return Result.failure(Exception("Selecciona cuenta destino"))
+                val dDest = updated.duenoDestinoId ?: return Result.failure(Exception("Selecciona dueño destino"))
+                val pDest = updated.destinoDestinoId ?: return Result.failure(Exception("Selecciona apartado destino"))
+                val entrada = round((updated.montoEntrada ?: 0.0) * 100.0) / 100.0
+                if (entrada <= 0.0) return Result.failure(Exception("El monto debe ser mayor a $0.00"))
+                Result.success(
+                    existing.copy(
+                        fechaOperacion = fecha,
+                        mesContable = mesContable,
+                        categoriaId = updated.categoriaId,
+                        cuentaOrigenId = null,
+                        duenoOrigenId = null,
+                        destinoOrigenId = null,
+                        mesOrigen = null,
+                        montoSalida = null,
+                        cuentaDestinoId = cDest,
+                        duenoDestinoId = dDest,
+                        destinoDestinoId = pDest,
+                        mesDestino = mesContable,
+                        montoEntrada = entrada,
+                        descripcion = updated.descripcion.trim()
+                    )
+                )
+            }
+
+            "MOVIMIENTO_INTERNO" -> {
+                val cOrig = updated.cuentaOrigenId ?: return Result.failure(Exception("Selecciona cuenta de origen"))
+                val dOrig = updated.duenoOrigenId ?: return Result.failure(Exception("Selecciona dueño de origen"))
+                val pOrig = updated.destinoOrigenId ?: return Result.failure(Exception("Selecciona apartado de origen"))
+                val cDest = updated.cuentaDestinoId ?: return Result.failure(Exception("Selecciona cuenta destino"))
+                val dDest = updated.duenoDestinoId ?: return Result.failure(Exception("Selecciona dueño destino"))
+                val pDest = updated.destinoDestinoId ?: return Result.failure(Exception("Selecciona apartado destino"))
+                if (cOrig == cDest && dOrig == dDest && pOrig == pDest) {
+                    return Result.failure(Exception("El origen y destino no pueden ser idénticos."))
+                }
+                val salida = round((updated.montoSalida ?: 0.0) * 100.0) / 100.0
+                val entrada = round((updated.montoEntrada ?: salida) * 100.0) / 100.0
+                if (salida <= 0.0 || entrada <= 0.0) return Result.failure(Exception("Los montos deben ser mayores a $0.00"))
+                val tc = updated.tipoCambio.takeIf { !it.isNaN() && it > 0.0 } ?: (entrada / salida)
+                Result.success(
+                    existing.copy(
+                        fechaOperacion = fecha,
+                        mesContable = mesContable,
+                        categoriaId = updated.categoriaId,
+                        cuentaOrigenId = cOrig,
+                        duenoOrigenId = dOrig,
+                        destinoOrigenId = pOrig,
+                        mesOrigen = mesContable,
+                        montoSalida = salida,
+                        cuentaDestinoId = cDest,
+                        duenoDestinoId = dDest,
+                        destinoDestinoId = pDest,
+                        mesDestino = mesContable,
+                        montoEntrada = entrada,
+                        tipoCambio = tc,
+                        descripcion = updated.descripcion.trim()
+                    )
+                )
+            }
+
+            "REASIGNACION" -> {
+                val cOrig = updated.cuentaOrigenId ?: return Result.failure(Exception("Selecciona cuenta"))
+                val dOrig = updated.duenoOrigenId ?: return Result.failure(Exception("Selecciona dueño"))
+                val pOrig = updated.destinoOrigenId ?: return Result.failure(Exception("Selecciona apartado origen"))
+                val pDest = updated.destinoDestinoId ?: return Result.failure(Exception("Selecciona apartado destino"))
+                if (pOrig == pDest) {
+                    return Result.failure(Exception("El apartado origen y destino deben ser distintos."))
+                }
+                val monto = round((updated.montoSalida ?: updated.montoEntrada ?: 0.0) * 100.0) / 100.0
+                if (monto <= 0.0) return Result.failure(Exception("El monto debe ser mayor a $0.00"))
+                Result.success(
+                    existing.copy(
+                        fechaOperacion = fecha,
+                        mesContable = mesContable,
+                        categoriaId = updated.categoriaId,
+                        cuentaOrigenId = cOrig,
+                        duenoOrigenId = dOrig,
+                        destinoOrigenId = pOrig,
+                        mesOrigen = mesContable,
+                        montoSalida = monto,
+                        cuentaDestinoId = cOrig,
+                        duenoDestinoId = dOrig,
+                        destinoDestinoId = pDest,
+                        mesDestino = mesContable,
+                        montoEntrada = monto,
+                        tipoCambio = 1.0,
+                        descripcion = updated.descripcion.trim()
+                    )
+                )
+            }
+
+            "PRESTAMO_FAMILIAR", "LIQUIDACION_PRESTAMO" -> {
+                val dOrig = updated.duenoOrigenId ?: return Result.failure(Exception("Selecciona dueño origen"))
+                val dDest = updated.duenoDestinoId ?: return Result.failure(Exception("Selecciona dueño destino"))
+                val salida = round((updated.montoSalida ?: updated.montoEntrada ?: 0.0) * 100.0) / 100.0
+                val entrada = round((updated.montoEntrada ?: salida) * 100.0) / 100.0
+                if (salida <= 0.0 || entrada <= 0.0) return Result.failure(Exception("El monto debe ser mayor a $0.00"))
+                if (dOrig == dDest && updated.cuentaOrigenId != null && updated.cuentaOrigenId == updated.cuentaDestinoId) {
+                    return Result.failure(Exception("Para movimientos entre cuentas propias selecciona cuentas distintas."))
+                }
+                val tc = updated.tipoCambio.takeIf { !it.isNaN() && it > 0.0 } ?: (entrada / salida)
+                Result.success(
+                    existing.copy(
+                        fechaOperacion = fecha,
+                        mesContable = mesContable,
+                        categoriaId = updated.categoriaId,
+                        cuentaOrigenId = updated.cuentaOrigenId,
+                        duenoOrigenId = dOrig,
+                        destinoOrigenId = if (updated.cuentaOrigenId != null) updated.destinoOrigenId else null,
+                        mesOrigen = if (updated.cuentaOrigenId != null && updated.destinoOrigenId != null) mesContable else null,
+                        montoSalida = salida,
+                        cuentaDestinoId = updated.cuentaDestinoId,
+                        duenoDestinoId = dDest,
+                        destinoDestinoId = if (updated.cuentaDestinoId != null) updated.destinoDestinoId else null,
+                        mesDestino = if (updated.cuentaDestinoId != null && updated.destinoDestinoId != null) mesContable else null,
+                        montoEntrada = entrada,
+                        tipoCambio = tc,
+                        descripcion = updated.descripcion.trim()
+                    )
+                )
+            }
+
+            else -> Result.failure(Exception("Este tipo de movimiento (${existing.tipoMovimiento}) no admite edición directa."))
+        }
+    }
+
+    suspend fun previewUpdateMovimiento(updated: MovimientoEntity): Result<MovementImpactPreview> =
+        withContext(Dispatchers.IO) {
+            val existing = dao.getMovimientoById(updated.id)
+                ?: return@withContext Result.failure(Exception("El movimiento no existe o fue eliminado"))
+
+            requirePeriodoAbierto(existing.mesContable)?.let { reason ->
+                return@withContext Result.success(MovementImpactPreview(isBlocked = true, blockReason = reason))
+            }
+
+            val normalizedRes = normalizeEditableMovimiento(existing, updated)
+            val normalized = normalizedRes.getOrElse { err ->
+                return@withContext Result.success(MovementImpactPreview(isBlocked = true, blockReason = err.message))
+            }
+
+            requirePeriodoAbierto(normalized.mesContable)?.let { reason ->
+                return@withContext Result.success(MovementImpactPreview(isBlocked = true, blockReason = reason))
+            }
+
+            listOfNotNull(
+                normalized.cuentaOrigenId,
+                normalized.cuentaDestinoId
+            ).distinct().forEach { cId ->
+                requireCuentaHabilitada(cId)?.let { reason ->
+                    return@withContext Result.success(MovementImpactPreview(isBlocked = true, blockReason = reason))
+                }
+            }
+
+            val allMovs = dao.getAllMovimientos().first()
+            val proposedMovs = allMovs.map { if (it.id == existing.id) normalized else it }
+            Result.success(simulateMovementChange(allMovs, proposedMovs, linkedMovementsCount = 1))
+        }
+
+    suspend fun updateMovimiento(
+        updated: MovimientoEntity,
+        forceAllowNegative: Boolean = false
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val existing = dao.getMovimientoById(updated.id)
+            ?: return@withContext Result.failure(Exception("El movimiento no existe o fue eliminado"))
+
+        val preview = previewUpdateMovimiento(updated).getOrElse {
+            return@withContext Result.failure(it)
+        }
+        if (preview.isBlocked) {
+            return@withContext Result.failure(Exception(preview.blockReason ?: "No es posible editar este movimiento"))
+        }
+        if (preview.requiresDoubleConfirm && !forceAllowNegative) {
+            return@withContext Result.failure(
+                Exception("Esta edición dejaría saldos negativos en cuentas o apartados involucrados. Confírmalo con doble aceptación.")
+            )
+        }
+
+        val normalized = normalizeEditableMovimiento(existing, updated).getOrThrow()
+        ensurePeriodoAbierto(normalized.mesContable)
+
+        val cuentasMap = dao.getAllCuentasRaw().associateBy { it.id }
+        val duenosMap = dao.getAllDuenosRaw().associateBy { it.id }
+        val destinosMap = dao.getAllDestinosRaw().associateBy { it.id }
+        val beforeDesc = describeMovimientoSummary(existing, cuentasMap, duenosMap, destinosMap)
+        val afterDesc = describeMovimientoSummary(normalized, cuentasMap, duenosMap, destinosMap)
+
+        dao.updateMovimiento(normalized)
+
+        val comp = dao.getCompromisoByMovimientoId(existing.id)
+        if (comp != null && normalized.tipoMovimiento == "GASTO") {
+            dao.updateCompromisoMes(
+                comp.copy(
+                    montoEsperado = normalized.montoSalida ?: comp.montoEsperado,
+                    cuentaId = normalized.cuentaOrigenId ?: comp.cuentaId,
+                    duenoId = normalized.duenoOrigenId ?: comp.duenoId,
+                    destinoId = normalized.destinoOrigenId ?: comp.destinoId,
+                    categoriaId = normalized.categoriaId ?: comp.categoriaId
+                )
+            )
+        }
+
+        val primaryOwner = normalized.duenoOrigenId ?: normalized.duenoDestinoId ?: existing.duenoOrigenId ?: existing.duenoDestinoId
+        val secondaryOwner = listOfNotNull(
+            normalized.duenoDestinoId,
+            existing.duenoOrigenId,
+            existing.duenoDestinoId
+        ).firstOrNull { it != primaryOwner }
+
+        logAudit(
+            accion = "EDITADO",
+            entidadTipo = "MOVIMIENTO",
+            entidadId = existing.id,
+            titulo = "Edición: ${normalized.descripcion.ifBlank { normalized.tipoMovimiento }}",
+            resumenCambio = buildString {
+                append("$beforeDesc → $afterDesc")
+                if (preview.requiresDoubleConfirm && forceAllowNegative) {
+                    append(" (Aceptado con saldo negativo)")
+                }
+            },
+            valorAnterior = beforeDesc,
+            valorNuevo = afterDesc,
+            duenoPrincipalId = primaryOwner,
+            duenoSecundarioId = secondaryOwner,
+            cuentaId = normalized.cuentaOrigenId ?: normalized.cuentaDestinoId,
+            destinoId = normalized.destinoOrigenId ?: normalized.destinoDestinoId,
+            mesContable = normalized.mesContable,
+            fechaDia = normalized.fechaOperacion,
+            huboDobleConfirmacion = preview.requiresDoubleConfirm && forceAllowNegative
+        )
+
+        Result.success(Unit)
+    }
+
+    private fun describeMovimientoSummary(
+        m: MovimientoEntity,
+        cuentasMap: Map<Long, CuentaEntity>,
+        duenosMap: Map<Long, DuenoEntity>,
+        destinosMap: Map<Long, DestinoEntity>
+    ): String {
+        val cOrig = m.cuentaOrigenId?.let { cuentasMap[it] }
+        val cDest = m.cuentaDestinoId?.let { cuentasMap[it] }
+        val dOrig = m.duenoOrigenId?.let { duenosMap[it]?.nombre }
+        val dDest = m.duenoDestinoId?.let { duenosMap[it]?.nombre }
+        val pOrig = m.destinoOrigenId?.let { destinosMap[it]?.nombre }
+        val pDest = m.destinoDestinoId?.let { destinosMap[it]?.nombre }
+        val outMoneda = cOrig?.moneda ?: cDest?.moneda ?: "MXN"
+        val inMoneda = cDest?.moneda ?: cOrig?.moneda ?: "MXN"
+        val amtOut = m.montoSalida
+        val amtIn = m.montoEntrada
+        val amtLabel = when {
+            amtOut != null && amtIn != null && abs(amtOut - amtIn) > 0.005 ->
+                "${fmtMoney(amtOut, outMoneda)} → ${fmtMoney(amtIn, inMoneda)}"
+            amtOut != null -> fmtMoney(amtOut, outMoneda)
+            amtIn != null -> fmtMoney(amtIn, inMoneda)
+            else -> "$0.00"
+        }
+        val route = listOfNotNull(
+            listOfNotNull(dOrig, cOrig?.nombre, pOrig).takeIf { it.isNotEmpty() }?.joinToString("/"),
+            listOfNotNull(dDest, cDest?.nombre, pDest).takeIf { it.isNotEmpty() }?.joinToString("/")
+        ).distinct().joinToString(" → ")
+        return buildString {
+            append(amtLabel)
+            if (route.isNotBlank()) append(" [$route]")
+            append(" (${m.fechaOperacion})")
+            if (m.descripcion.isNotBlank()) append(" • ${m.descripcion}")
+        }
+    }
+
+    suspend fun previewCancelarMovimiento(movimientoId: Long): Result<MovementImpactPreview> =
+        withContext(Dispatchers.IO) {
+            val target = dao.getMovimientoById(movimientoId)
+                ?: return@withContext Result.failure(Exception("El movimiento no existe o ya fue eliminado"))
+
+            requirePeriodoAbierto(target.mesContable)?.let { reason ->
+                return@withContext Result.success(MovementImpactPreview(isBlocked = true, blockReason = reason))
+            }
+
+            val operacionPadre = target.operacionPadreId
+            val movimientosToCancel = if (!operacionPadre.isNullOrBlank()) {
+                val linked = dao.getMovimientosByOperacionPadre(operacionPadre)
+                if (linked.isNotEmpty()) linked else listOf(target)
+            } else {
+                listOf(target)
+            }
+
+            for (m in movimientosToCancel) {
+                requirePeriodoAbierto(m.mesContable)?.let { reason ->
+                    return@withContext Result.success(MovementImpactPreview(isBlocked = true, blockReason = reason))
+                }
+            }
+
+            val cancelIds = movimientosToCancel.map { it.id }.toSet()
+            val allMovs = dao.getAllMovimientos().first()
+            val proposedMovs = allMovs.filter { it.id !in cancelIds }
+            Result.success(
+                simulateMovementChange(
+                    oldMovs = allMovs,
+                    proposedMovs = proposedMovs,
+                    linkedMovementsCount = movimientosToCancel.size
+                )
+            )
+        }
+
+    suspend fun cancelarMovimiento(
+        movimientoId: Long,
+        forceAllowNegative: Boolean = false
+    ): Result<Unit> = withContext(Dispatchers.IO) {
         val target = dao.getMovimientoById(movimientoId)
             ?: return@withContext Result.failure(Exception("El movimiento no existe o ya fue eliminado"))
 
@@ -1254,6 +1970,30 @@ class AuraRepository(private val dao: AuraDao) {
         } else {
             listOf(target)
         }
+
+        for (m in movimientosToCancel) {
+            requirePeriodoAbierto(m.mesContable)?.let {
+                return@withContext Result.failure(Exception(it))
+            }
+        }
+
+        val cancelIds = movimientosToCancel.map { it.id }.toSet()
+        val allMovs = dao.getAllMovimientos().first()
+        val preview = simulateMovementChange(
+            oldMovs = allMovs,
+            proposedMovs = allMovs.filter { it.id !in cancelIds },
+            linkedMovementsCount = movimientosToCancel.size
+        )
+        if (preview.requiresDoubleConfirm && !forceAllowNegative) {
+            return@withContext Result.failure(
+                Exception("Cancelar este movimiento dejaría saldos negativos. Confírmalo con doble aceptación.")
+            )
+        }
+
+        val cuentasMap = dao.getAllCuentasRaw().associateBy { it.id }
+        val duenosMap = dao.getAllDuenosRaw().associateBy { it.id }
+        val destinosMap = dao.getAllDestinosRaw().associateBy { it.id }
+        val prevSummary = describeMovimientoSummary(target, cuentasMap, duenosMap, destinosMap)
 
         val movIds = movimientosToCancel.map { it.id }
 
@@ -1277,58 +2017,84 @@ class AuraRepository(private val dao: AuraDao) {
             dao.deleteMovimientosByIds(movIds)
         }
 
+        val primaryOwner = target.duenoOrigenId ?: target.duenoDestinoId
+        val secondaryOwner = movimientosToCancel
+            .flatMap { listOfNotNull(it.duenoOrigenId, it.duenoDestinoId) }
+            .firstOrNull { it != primaryOwner }
+
+        logAudit(
+            accion = "CANCELADO",
+            entidadTipo = "MOVIMIENTO",
+            entidadId = target.id,
+            titulo = "Cancelación: ${target.descripcion.ifBlank { target.tipoMovimiento }}",
+            resumenCambio = buildString {
+                append("Movimiento revertido: $prevSummary")
+                if (movIds.size > 1) append(" (${movIds.size} registros vinculados)")
+            },
+            valorAnterior = prevSummary,
+            valorNuevo = "Cancelado / Revertido",
+            duenoPrincipalId = primaryOwner,
+            duenoSecundarioId = secondaryOwner,
+            cuentaId = target.cuentaOrigenId ?: target.cuentaDestinoId,
+            destinoId = target.destinoOrigenId ?: target.destinoDestinoId,
+            mesContable = target.mesContable,
+            fechaDia = target.fechaOperacion,
+            huboDobleConfirmacion = preview.requiresDoubleConfirm && forceAllowNegative
+        )
+
         Result.success(Unit)
+    }
+
+    suspend fun findEarliestOpenMonthBefore(targetMes: String): String? = withContext(Dispatchers.IO) {
+        val monthRegex = Regex("^\\d{4}-(0[1-9]|1[0-2])$")
+        val periodosList = dao.getPeriodos().first()
+        val closedSet = periodosList.filter { it.estado == "CERRADO" }.map { it.mesContable }.toSet()
+        val candidateMonths = buildSet {
+            periodosList.forEach { if (it.mesContable.matches(monthRegex)) add(it.mesContable) }
+            dao.getAllMovimientos().first().forEach { if (it.mesContable.matches(monthRegex)) add(it.mesContable) }
+            dao.getAllCompromisos().first().forEach { if (it.mesContable.matches(monthRegex)) add(it.mesContable) }
+        }
+        candidateMonths
+            .filter { it < targetMes && it !in closedSet }
+            .minOrNull()
     }
 
     suspend fun cerrarMesContable(mesContable: String): Result<String> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
-        val duenosList = dao.getDuenosActivos().first()
-        val ahorroDueno = duenosList.find { it.esFondoAhorro } ?: duenosList.firstOrNull()
-        val allMovs = dao.getAllMovimientos().first()
-        val saldos = calculateSaldos4D(allMovs).filter { it.mesOrigen == mesContable && it.saldo > 0 }
 
-        val bovedaDestino = ahorroDueno?.let { a ->
-            dao.getDestinos().first().find { it.duenoId == a.id }
+        val earliestOpenBefore = findEarliestOpenMonthBefore(mesContable)
+        if (earliestOpenBefore != null) {
+            return@withContext Result.failure(
+                Exception("Primero debes cerrar $earliestOpenBefore (sigue abierto) antes de cerrar $mesContable.")
+            )
         }
 
-        if (ahorroDueno != null && bovedaDestino != null && saldos.isNotEmpty()) {
-            val fecha = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
-            val cierreMovs = saldos.map { s ->
-                MovimientoEntity(
-                    usuarioId = 1,
-                    fechaOperacion = fecha,
-                    mesContable = mesContable,
-                    tipoMovimiento = "CIERRE_MES",
-                    cuentaOrigenId = s.cuentaId,
-                    duenoOrigenId = s.duenoId,
-                    destinoOrigenId = s.destinoId,
-                    mesOrigen = s.mesOrigen,
-                    montoSalida = s.saldo,
-                    cuentaDestinoId = s.cuentaId,
-                    duenoDestinoId = ahorroDueno.id,
-                    destinoDestinoId = bovedaDestino.id,
-                    mesDestino = mesContable,
-                    montoEntrada = s.saldo,
-                    descripcion = "Cierre contable $mesContable hacia Bóveda de Ahorro"
-                )
-            }
-            dao.insertMovimientos(cierreMovs)
-        }
-
+        val fechaCierre = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
         dao.insertPeriodo(
             PeriodoContableEntity(
                 usuarioId = 1,
                 mesContable = mesContable,
                 estado = "CERRADO",
-                fechaCierre = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
+                fechaCierre = fechaCierre
             )
         )
 
-        // Clonar gastos fijos activos al siguiente mes
+        // Clonar gastos fijos activos al siguiente mes de forma idempotente (sin mover saldos)
         val nextMes = getNextMonth(mesContable)
         generarCompromisosDelMes(nextMes)
 
-        Result.success("Mes $mesContable cerrado exitosamente.")
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "PERIODO",
+            titulo = "Mes cerrado: $mesContable",
+            resumenCambio = "Mes bloqueado contra cambios sin mover saldos; gastos fijos preparados para $nextMes",
+            valorAnterior = "ABIERTO",
+            valorNuevo = "CERRADO",
+            mesContable = mesContable,
+            fechaDia = fechaCierre.substring(0, 10)
+        )
+
+        Result.success("Mes $mesContable cerrado. Tus saldos siguen intactos y se preparó $nextMes.")
     }
 
     private fun getNextMonth(mesContable: String): String {
@@ -1358,13 +2124,23 @@ class AuraRepository(private val dao: AuraDao) {
     }
 
     suspend fun generarCompromisosDelMes(mesContable: String) = withContext(Dispatchers.IO) {
+        if (requirePeriodoAbierto(mesContable) != null) return@withContext
         ensurePeriodoAbierto(mesContable)
         val plantillas = dao.getGastosFijos().first().filter { it.activo }
         val existentes = dao.getCompromisosPorMes(mesContable).first()
         val existingIds = existentes.mapNotNull { it.gastoFijoId }.toSet()
 
         val nuevos = plantillas
-            .filter { it.id !in existingIds && shouldGenerateInMonth(it, mesContable) }
+            .filter { gf ->
+                val alreadyById = gf.id in existingIds
+                val alreadyBySignature = existentes.any { e ->
+                    e.gastoFijoId == null &&
+                        e.nombre.equals(gf.nombre, ignoreCase = true) &&
+                        e.duenoId == gf.duenoId &&
+                        e.cuentaId == gf.cuentaSugeridaId
+                }
+                !alreadyById && !alreadyBySignature && shouldGenerateInMonth(gf, mesContable)
+            }
             .map { gf ->
                 CompromisoMesEntity(
                     usuarioId = 1,
@@ -1394,6 +2170,17 @@ class AuraRepository(private val dao: AuraDao) {
     suspend fun updateCuentaHabilitada(cuentaId: Long, habilitada: Boolean) = withContext(Dispatchers.IO) {
         val cuenta = dao.getCuentaById(cuentaId) ?: return@withContext
         dao.updateCuenta(cuenta.copy(habilitada = habilitada))
+        logAudit(
+            accion = "EDITADO",
+            entidadTipo = "CUENTA",
+            entidadId = cuentaId,
+            titulo = "Cuenta ${if (habilitada) "habilitada" else "desactivada"}: ${cuenta.nombre}",
+            resumenCambio = "Disponibilidad: ${if (cuenta.habilitada) "Activa" else "Desactivada"} → ${if (habilitada) "Activa" else "Desactivada"}",
+            valorAnterior = if (cuenta.habilitada) "Activa" else "Desactivada",
+            valorNuevo = if (habilitada) "Activa" else "Desactivada",
+            duenoPrincipalId = cuenta.duenoPrincipalId,
+            cuentaId = cuentaId
+        )
     }
 
     suspend fun updateCuentasVisibility(visibilityMap: Map<Long, Boolean>) = withContext(Dispatchers.IO) {
@@ -1421,6 +2208,16 @@ class AuraRepository(private val dao: AuraDao) {
         }
         val newId = dao.insertDueno(
             DuenoEntity(usuarioId = 1, nombre = trimmed, esFondoAhorro = esFondoAhorro, colorHex = colorHex)
+        )
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "DUENO",
+            entidadId = newId,
+            titulo = "Dueño creado: $trimmed",
+            resumenCambio = if (esFondoAhorro) "Alta como Bóveda de Ahorro (manual)" else "Alta de nuevo dueño",
+            valorAnterior = null,
+            valorNuevo = trimmed,
+            duenoPrincipalId = newId
         )
         Result.success(newId)
     }
@@ -1470,6 +2267,17 @@ class AuraRepository(private val dao: AuraDao) {
                 )
             )
         }
+        logAudit(
+            accion = "EDITADO",
+            entidadTipo = "DUENO",
+            entidadId = duenoId,
+            titulo = "Dueño editado: $trimmed",
+            resumenCambio = "Perfil de dueño: $oldNombre → $trimmed",
+            valorAnterior = "$oldNombre (${if (current.esFondoAhorro) "Bóveda" else "Regular"})",
+            valorNuevo = "$trimmed (${if (esFondoAhorro) "Bóveda" else "Regular"})",
+            duenoPrincipalId = duenoId,
+            mesContable = mesContable
+        )
         Result.success(Unit)
     }
 
@@ -1539,6 +2347,16 @@ class AuraRepository(private val dao: AuraDao) {
         } else {
             dao.deleteDuenoById(duenoId)
         }
+        logAudit(
+            accion = "ELIMINADO",
+            entidadTipo = "DUENO",
+            entidadId = duenoId,
+            titulo = "Dueño eliminado: ${current.nombre}",
+            resumenCambio = "Baja de dueño sin saldo",
+            valorAnterior = current.nombre,
+            valorNuevo = "Eliminado",
+            duenoPrincipalId = duenoId
+        )
         Result.success(Unit)
     }
 
@@ -1780,6 +2598,18 @@ class AuraRepository(private val dao: AuraDao) {
         } else {
             dao.deleteDuenoById(duenoId)
         }
+        logAudit(
+            accion = "ELIMINADO",
+            entidadTipo = "DUENO",
+            entidadId = duenoId,
+            titulo = "Dueño eliminado: ${current.nombre}",
+            resumenCambio = "Eliminación (${mode.name})" + (targetDuenoId?.let { " → Dueño #$it" } ?: ""),
+            valorAnterior = current.nombre,
+            valorNuevo = "Eliminado (${mode.name})",
+            duenoPrincipalId = duenoId,
+            duenoSecundarioId = targetDuenoId,
+            mesContable = mesContable
+        )
         Result.success(Unit)
     }
 
@@ -1889,6 +2719,19 @@ class AuraRepository(private val dao: AuraDao) {
                 descripcion = "Deuda inicial '$trimmed' → ${acreedorCuenta.nombre} / ${acreedorDestino.nombre}"
             )
             dao.insertMovimientos(listOf(ajusteInicial, deudaPrevia))
+            logAudit(
+                accion = "CREADO",
+                entidadTipo = "CUENTA",
+                entidadId = cuentaId,
+                titulo = "Cuenta creada: $trimmed",
+                resumenCambio = "Apertura con saldo negativo ${fmtMoney(roundedSaldo, moneda)} (deuda a ${acreedorDueno.nombre})",
+                valorAnterior = null,
+                valorNuevo = "$trimmed • ${fmtMoney(roundedSaldo, moneda)}",
+                duenoPrincipalId = duenoId,
+                duenoSecundarioId = acreedorDueno.id.takeIf { it != duenoId },
+                cuentaId = cuentaId,
+                mesContable = mesContable
+            )
             return@withContext Result.success(cuentaId)
         }
 
@@ -1911,6 +2754,18 @@ class AuraRepository(private val dao: AuraDao) {
                 DestinoEntity(usuarioId = 1, duenoId = duenoId, nombre = "General", icono = "account_balance_wallet")
             )
         }
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "CUENTA",
+            entidadId = cuentaId,
+            titulo = "Cuenta creada: $trimmed",
+            resumenCambio = "Apertura de cuenta ($moneda) con saldo $0.00",
+            valorAnterior = null,
+            valorNuevo = "$trimmed • ${fmtMoney(0.0, moneda)}",
+            duenoPrincipalId = duenoId,
+            cuentaId = cuentaId,
+            mesContable = mesContable
+        )
         Result.success(cuentaId)
     }
 
@@ -1997,6 +2852,24 @@ class AuraRepository(private val dao: AuraDao) {
         if (movsToInsert.isNotEmpty()) {
             dao.insertMovimientos(movsToInsert)
         }
+        val totalApertura = groupedAportes.values.sum()
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "CUENTA",
+            entidadId = cuentaId,
+            titulo = "Cuenta creada: $trimmed",
+            resumenCambio = if (groupedAportes.size > 1) {
+                "Cuenta compartida ($tipo/$moneda) entre ${groupedAportes.size} dueños • ${fmtMoney(totalApertura, moneda)}"
+            } else {
+                "Apertura ($tipo/$moneda) con ${fmtMoney(totalApertura, moneda)}"
+            },
+            valorAnterior = null,
+            valorNuevo = "$trimmed • ${fmtMoney(totalApertura, moneda)}",
+            duenoPrincipalId = principalId,
+            duenoSecundarioId = groupedAportes.keys.firstOrNull { it != principalId },
+            cuentaId = cuentaId,
+            mesContable = mesContable
+        )
         Result.success(cuentaId)
     }
 
@@ -2051,6 +2924,20 @@ class AuraRepository(private val dao: AuraDao) {
                     montoEntrada = montoClean,
                     descripcion = desc
                 )
+            )
+            logAudit(
+                accion = "EDITADO",
+                entidadTipo = "CUENTA",
+                entidadId = cuentaId,
+                titulo = "Dueño vinculado: ${targetCuenta.nombre}",
+                resumenCambio = "${dueno.nombre} ingresó ${fmtMoney(montoClean, targetCuenta.moneda)} al vincularse",
+                valorAnterior = targetCuenta.nombre,
+                valorNuevo = "+${dueno.nombre} (${fmtMoney(montoClean, targetCuenta.moneda)})",
+                duenoPrincipalId = duenoId,
+                duenoSecundarioId = targetCuenta.duenoPrincipalId?.takeIf { it != duenoId },
+                cuentaId = cuentaId,
+                destinoId = destinoGeneralId,
+                mesContable = mesContable
             )
             return@withContext Result.success(Unit)
         }
@@ -2127,6 +3014,20 @@ class AuraRepository(private val dao: AuraDao) {
             restante = round((restante - tomar) * 100.0) / 100.0
         }
         dao.insertMovimientos(movs)
+        logAudit(
+            accion = "EDITADO",
+            entidadTipo = "CUENTA",
+            entidadId = cuentaId,
+            titulo = "Dueño vinculado: ${targetCuenta.nombre}",
+            resumenCambio = "${dueno.nombre} traspasó ${fmtMoney(montoClean, origenCuenta.moneda)} desde ${origenCuenta.nombre}",
+            valorAnterior = origenCuenta.nombre,
+            valorNuevo = "${targetCuenta.nombre} (+${dueno.nombre})",
+            duenoPrincipalId = duenoId,
+            duenoSecundarioId = targetCuenta.duenoPrincipalId?.takeIf { it != duenoId },
+            cuentaId = cuentaId,
+            destinoId = destinoGeneralId,
+            mesContable = mesContable
+        )
         Result.success(Unit)
     }
 
@@ -2179,6 +3080,19 @@ class AuraRepository(private val dao: AuraDao) {
                 )
             )
         }
+        logAudit(
+            accion = "EDITADO",
+            entidadTipo = "CUENTA",
+            entidadId = cuentaId,
+            titulo = "Cuenta editada: $trimmed",
+            resumenCambio = "$oldNombre (${current.tipo}/${current.moneda}) → $trimmed ($tipo/$moneda)",
+            valorAnterior = "$oldNombre • ${current.tipo} • ${current.moneda}",
+            valorNuevo = "$trimmed • $tipo • $moneda",
+            duenoPrincipalId = duenoPrincipalId,
+            duenoSecundarioId = current.duenoPrincipalId?.takeIf { it != duenoPrincipalId },
+            cuentaId = cuentaId,
+            mesContable = mesContable
+        )
         Result.success(Unit)
     }
 
@@ -2227,6 +3141,17 @@ class AuraRepository(private val dao: AuraDao) {
         } else {
             dao.deleteCuentaById(cuentaId)
         }
+        logAudit(
+            accion = "ELIMINADO",
+            entidadTipo = "CUENTA",
+            entidadId = cuentaId,
+            titulo = "Cuenta eliminada: ${current.nombre}",
+            resumenCambio = "Baja de cuenta sin saldo (${current.moneda})",
+            valorAnterior = current.nombre,
+            valorNuevo = "Eliminada",
+            duenoPrincipalId = current.duenoPrincipalId,
+            cuentaId = cuentaId
+        )
         Result.success(Unit)
     }
 
@@ -2387,6 +3312,18 @@ class AuraRepository(private val dao: AuraDao) {
         } else {
             dao.deleteCuentaById(cuentaId)
         }
+        logAudit(
+            accion = "ELIMINADO",
+            entidadTipo = "CUENTA",
+            entidadId = cuentaId,
+            titulo = "Cuenta eliminada: ${current.nombre}",
+            resumenCambio = "Eliminación (${mode.name})" + (targetCuentaId?.let { " → Cuenta #$it" } ?: ""),
+            valorAnterior = current.nombre,
+            valorNuevo = "Eliminada (${mode.name})",
+            duenoPrincipalId = current.duenoPrincipalId,
+            cuentaId = cuentaId,
+            mesContable = mesContable
+        )
         Result.success(Unit)
     }
 
@@ -2530,12 +3467,29 @@ class AuraRepository(private val dao: AuraDao) {
                         destinoDestinoId = destId,
                         monto = tomar,
                         descripcion = "Asignación inicial al apartado $trimmed (${cuenta.nombre})",
-                        operacionPadreId = opPadreId
+                        operacionPadreId = opPadreId,
+                        skipAudit = true
                     )
                     restante = round((restante - tomar) * 100.0) / 100.0
                 }
             }
         }
+        val fuentesDesc = consolidated.entries.joinToString(", ") { (cId, amt) ->
+            val c = cuentaData[cId]?.first
+            "${c?.nombre ?: "Cuenta"}: ${fmtMoney(amt, c?.moneda ?: baseCurrency)}"
+        }
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "APARTADO",
+            entidadId = destId,
+            titulo = "Apartado creado: $trimmed",
+            resumenCambio = "Fondeado con ${fmtMoney(sumaAsignadaBase, baseCurrency)} ($fuentesDesc)",
+            valorAnterior = null,
+            valorNuevo = "$trimmed • ${fmtMoney(sumaAsignadaBase, baseCurrency)}",
+            duenoPrincipalId = duenoId,
+            destinoId = destId,
+            mesContable = mesContable
+        )
         Result.success(destId)
     }
 
@@ -2579,6 +3533,18 @@ class AuraRepository(private val dao: AuraDao) {
                 )
             )
         }
+        logAudit(
+            accion = "EDITADO",
+            entidadTipo = "APARTADO",
+            entidadId = destinoId,
+            titulo = "Apartado editado: $trimmed",
+            resumenCambio = "$oldNombre (${current.icono}) → $trimmed ($icono)",
+            valorAnterior = "$oldNombre • ${current.icono}",
+            valorNuevo = "$trimmed • $icono",
+            duenoPrincipalId = current.duenoId,
+            destinoId = destinoId,
+            mesContable = mesContable
+        )
         Result.success(Unit)
     }
 
@@ -2621,6 +3587,17 @@ class AuraRepository(private val dao: AuraDao) {
         } else {
             dao.deleteDestinoById(destinoId)
         }
+        logAudit(
+            accion = "ELIMINADO",
+            entidadTipo = "APARTADO",
+            entidadId = destinoId,
+            titulo = "Apartado eliminado: ${current.nombre}",
+            resumenCambio = "Baja de apartado sin saldo",
+            valorAnterior = current.nombre,
+            valorNuevo = "Eliminado",
+            duenoPrincipalId = current.duenoId,
+            destinoId = destinoId
+        )
         Result.success(Unit)
     }
 
@@ -2760,13 +3737,35 @@ class AuraRepository(private val dao: AuraDao) {
         } else {
             dao.deleteDestinoById(destinoId)
         }
+        logAudit(
+            accion = "ELIMINADO",
+            entidadTipo = "APARTADO",
+            entidadId = destinoId,
+            titulo = "Apartado eliminado: ${current.nombre}",
+            resumenCambio = "Eliminación (${mode.name})",
+            valorAnterior = current.nombre,
+            valorNuevo = "Eliminado (${mode.name})",
+            duenoPrincipalId = current.duenoId,
+            destinoId = destinoId,
+            mesContable = mesContable
+        )
         Result.success(Unit)
     }
 
     suspend fun insertCategoria(nombre: String, tipo: String, icono: String): Long = withContext(Dispatchers.IO) {
-        dao.insertCategoria(
+        val id = dao.insertCategoria(
             CategoriaEntity(usuarioId = 1, nombre = nombre, tipo = tipo, icono = icono, activa = true)
         )
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "CATEGORIA",
+            entidadId = id,
+            titulo = "Categoría creada: ${nombre.trim()}",
+            resumenCambio = "Nueva categoría de tipo $tipo ($icono)",
+            valorAnterior = null,
+            valorNuevo = "${nombre.trim()} • $tipo"
+        )
+        id
     }
 
     suspend fun insertCategoriaSafe(nombre: String, tipo: String, icono: String): Result<Long> = withContext(Dispatchers.IO) {
@@ -2777,8 +3776,18 @@ class AuraRepository(private val dao: AuraDao) {
         val existing = dao.getAllCategoriasRaw().find { it.nombre.equals(trimmed, ignoreCase = true) }
         if (existing != null) {
             if (!existing.activa) {
-                val updated = existing.copy(activa = true, tipo = if (existing.tipo != tipo) "AMBOS" else existing.tipo, icono = icono)
+                val newTipo = if (existing.tipo != tipo) "AMBOS" else existing.tipo
+                val updated = existing.copy(activa = true, tipo = newTipo, icono = icono)
                 dao.insertCategoria(updated)
+                logAudit(
+                    accion = "CREADO",
+                    entidadTipo = "CATEGORIA",
+                    entidadId = existing.id,
+                    titulo = "Categoría reactivada: $trimmed",
+                    resumenCambio = "Categoría reactivada como $newTipo ($icono)",
+                    valorAnterior = "Inactiva",
+                    valorNuevo = "$trimmed • $newTipo"
+                )
                 return@withContext Result.success(existing.id)
             }
             return@withContext Result.failure(Exception("Ya existe una categoría llamada '$trimmed'"))
@@ -2786,7 +3795,101 @@ class AuraRepository(private val dao: AuraDao) {
         val id = dao.insertCategoria(
             CategoriaEntity(usuarioId = 1, nombre = trimmed, tipo = tipo, icono = icono, activa = true)
         )
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "CATEGORIA",
+            entidadId = id,
+            titulo = "Categoría creada: $trimmed",
+            resumenCambio = "Nueva categoría ($tipo • $icono)",
+            valorAnterior = null,
+            valorNuevo = "$trimmed • $tipo"
+        )
         Result.success(id)
+    }
+
+    suspend fun updateCategoria(
+        categoriaId: Long,
+        nombre: String,
+        tipo: String,
+        icono: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val trimmed = nombre.trim()
+        if (trimmed.isBlank()) {
+            return@withContext Result.failure(Exception("El nombre de la categoría no puede estar vacío"))
+        }
+        if (tipo !in setOf("GASTO", "INGRESO", "AMBOS")) {
+            return@withContext Result.failure(Exception("Tipo de categoría inválido"))
+        }
+        val current = dao.getCategoriaById(categoriaId)
+            ?: return@withContext Result.failure(Exception("Categoría no encontrada"))
+        val existing = dao.getCategorias().first()
+        if (existing.any { it.id != categoriaId && it.nombre.equals(trimmed, ignoreCase = true) }) {
+            return@withContext Result.failure(Exception("Ya existe otra categoría llamada '$trimmed'"))
+        }
+        dao.updateCategoria(
+            current.copy(nombre = trimmed, tipo = tipo, icono = icono, activa = true)
+        )
+        logAudit(
+            accion = "EDITADO",
+            entidadTipo = "CATEGORIA",
+            entidadId = categoriaId,
+            titulo = "Categoría editada: $trimmed",
+            resumenCambio = "${current.nombre} (${current.tipo}) → $trimmed ($tipo)",
+            valorAnterior = "${current.nombre} • ${current.tipo} • ${current.icono}",
+            valorNuevo = "$trimmed • $tipo • $icono"
+        )
+        Result.success(Unit)
+    }
+
+    suspend fun deleteCategoria(
+        categoriaId: Long,
+        replacementCategoriaId: Long? = null
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val current = dao.getCategoriaById(categoriaId)
+            ?: return@withContext Result.failure(Exception("Categoría no encontrada"))
+        val activas = dao.getCategorias().first()
+        if (activas.count { it.id != categoriaId } == 0) {
+            return@withContext Result.failure(
+                Exception("Debe existir al menos una categoría activa en el catálogo.")
+            )
+        }
+
+        val usedCount = dao.countMovimientosForCategoria(categoriaId) +
+            dao.countGastosFijosForCategoria(categoriaId) +
+            dao.countCompromisosForCategoria(categoriaId)
+
+        var replacementName: String? = null
+        if (usedCount > 0) {
+            if (replacementCategoriaId == null || replacementCategoriaId == categoriaId) {
+                return@withContext Result.failure(
+                    Exception("Esta categoría tiene $usedCount registro(s) asociado(s). Selecciona una categoría de reemplazo.")
+                )
+            }
+            val replacement = dao.getCategoriaById(replacementCategoriaId)
+            if (replacement == null || !replacement.activa) {
+                return@withContext Result.failure(Exception("La categoría de reemplazo seleccionada no es válida."))
+            }
+            replacementName = replacement.nombre
+            dao.reassignMovimientosCategoria(categoriaId, replacementCategoriaId)
+            dao.reassignGastosFijosCategoria(categoriaId, replacementCategoriaId)
+            dao.reassignCompromisosCategoria(categoriaId, replacementCategoriaId)
+        }
+
+        dao.deleteCategoriaById(categoriaId)
+        logAudit(
+            accion = "ELIMINADO",
+            entidadTipo = "CATEGORIA",
+            entidadId = categoriaId,
+            titulo = "Categoría eliminada: ${current.nombre}",
+            resumenCambio = if (usedCount > 0 && replacementName != null) {
+                "Eliminada tras reasignar $usedCount registro(s) a '$replacementName'"
+            } else {
+                "Categoría eliminada del catálogo"
+            },
+            valorAnterior = "${current.nombre} (${current.tipo})",
+            valorNuevo = replacementName?.let { "Reasignada a $it" } ?: "Eliminada"
+        )
+        Result.success(Unit)
     }
 
     suspend fun insertGastoFijo(
@@ -2837,15 +3940,139 @@ class AuraRepository(private val dao: AuraDao) {
                 )
             )
         )
+        val cuentaMoneda = dao.getCuentaById(cuentaSugeridaId)?.moneda ?: "MXN"
+        logAudit(
+            accion = "CREADO",
+            entidadTipo = "GASTO_FIJO",
+            entidadId = gfId,
+            titulo = "Gasto fijo creado: $nombre",
+            resumenCambio = "${fmtMoney(monto, cuentaMoneda)} cada $freq mes(es), día $diaVencimiento",
+            valorAnterior = null,
+            valorNuevo = "$nombre • ${fmtMoney(monto, cuentaMoneda)}",
+            duenoPrincipalId = duenoId,
+            cuentaId = cuentaSugeridaId,
+            destinoId = destinoId,
+            mesContable = mesContable
+        )
         gfId
     }
 
+    suspend fun updateGastoFijo(
+        gastoFijoId: Long,
+        nombre: String,
+        monto: Double,
+        diaVencimiento: Int,
+        cuentaSugeridaId: Long,
+        duenoId: Long,
+        destinoId: Long,
+        categoriaId: Long,
+        frecuenciaMeses: Int,
+        mesContable: String
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        val trimmed = nombre.trim()
+        if (trimmed.isBlank()) {
+            return@withContext Result.failure(Exception("El nombre del gasto fijo no puede estar vacío"))
+        }
+        val cleanMonto = round(monto * 100.0) / 100.0
+        if (cleanMonto <= 0.0 || cleanMonto.isNaN() || !cleanMonto.isFinite()) {
+            return@withContext Result.failure(Exception("El monto estimado debe ser mayor a $0.00"))
+        }
+        requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
+        requireCuentaHabilitada(cuentaSugeridaId, "sugerida")?.let { return@withContext Result.failure(Exception(it)) }
+
+        val current = dao.getGastoFijoById(gastoFijoId)
+            ?: return@withContext Result.failure(Exception("La plantilla de gasto fijo no existe"))
+        val freq = frecuenciaMeses.coerceIn(1, 24)
+        val cleanDia = diaVencimiento.coerceIn(1, 31)
+
+        val updated = current.copy(
+            nombre = trimmed,
+            montoEstimado = cleanMonto,
+            diaVencimiento = cleanDia,
+            cuentaSugeridaId = cuentaSugeridaId,
+            duenoId = duenoId,
+            destinoId = destinoId,
+            categoriaId = categoriaId,
+            frecuenciaMeses = freq
+        )
+        dao.updateGastoFijo(updated)
+
+        // Sincronizar compromisos PENDIENTE vinculados en meses no cerrados
+        val periodosCerrados = dao.getPeriodos().first().filter { it.estado == "CERRADO" }.map { it.mesContable }.toSet()
+        val linkedComps = dao.getCompromisosByGastoFijoId(gastoFijoId)
+        for (comp in linkedComps) {
+            if (comp.estado == "PENDIENTE" && comp.mesContable !in periodosCerrados) {
+                dao.updateCompromisoMes(
+                    comp.copy(
+                        nombre = trimmed,
+                        montoEsperado = cleanMonto,
+                        diaVencimiento = cleanDia,
+                        fechaVencimiento = "%s-%02d".format(comp.mesContable, cleanDia.coerceIn(1, 28)),
+                        cuentaId = cuentaSugeridaId,
+                        duenoId = duenoId,
+                        destinoId = destinoId,
+                        categoriaId = categoriaId
+                    )
+                )
+            }
+        }
+
+        val oldMoneda = dao.getCuentaById(current.cuentaSugeridaId)?.moneda ?: "MXN"
+        val newMoneda = dao.getCuentaById(cuentaSugeridaId)?.moneda ?: "MXN"
+        val oldVal = "${current.nombre} • ${fmtMoney(current.montoEstimado, oldMoneda)} (Día ${current.diaVencimiento})"
+        val newVal = "$trimmed • ${fmtMoney(cleanMonto, newMoneda)} (Día $cleanDia)"
+        logAudit(
+            accion = "EDITADO",
+            entidadTipo = "GASTO_FIJO",
+            entidadId = gastoFijoId,
+            titulo = "Gasto fijo editado: $trimmed",
+            resumenCambio = "$oldVal → $newVal",
+            valorAnterior = oldVal,
+            valorNuevo = newVal,
+            duenoPrincipalId = duenoId,
+            duenoSecundarioId = current.duenoId.takeIf { it != duenoId },
+            cuentaId = cuentaSugeridaId,
+            destinoId = destinoId,
+            mesContable = mesContable
+        )
+        Result.success(Unit)
+    }
+
     suspend fun toggleGastoFijoActivo(gastoFijo: GastoFijoEntity) = withContext(Dispatchers.IO) {
-        dao.updateGastoFijo(gastoFijo.copy(activo = !gastoFijo.activo))
+        val nextActive = !gastoFijo.activo
+        dao.updateGastoFijo(gastoFijo.copy(activo = nextActive))
+        logAudit(
+            accion = "EDITADO",
+            entidadTipo = "GASTO_FIJO",
+            entidadId = gastoFijo.id,
+            titulo = "Gasto fijo ${if (nextActive) "activado" else "pausado"}: ${gastoFijo.nombre}",
+            resumenCambio = "${if (gastoFijo.activo) "Activo" else "Pausado"} → ${if (nextActive) "Activo" else "Pausado"}",
+            valorAnterior = if (gastoFijo.activo) "Activo" else "Pausado",
+            valorNuevo = if (nextActive) "Activo" else "Pausado",
+            duenoPrincipalId = gastoFijo.duenoId,
+            cuentaId = gastoFijo.cuentaSugeridaId,
+            destinoId = gastoFijo.destinoId
+        )
     }
 
     suspend fun deleteGastoFijo(id: Long) = withContext(Dispatchers.IO) {
+        val current = dao.getGastoFijoById(id)
         dao.deleteGastoFijo(id)
+        if (current != null) {
+            val moneda = dao.getCuentaById(current.cuentaSugeridaId)?.moneda ?: "MXN"
+            logAudit(
+                accion = "ELIMINADO",
+                entidadTipo = "GASTO_FIJO",
+                entidadId = id,
+                titulo = "Gasto fijo eliminado: ${current.nombre}",
+                resumenCambio = "Plantilla eliminada (${fmtMoney(current.montoEstimado, moneda)})",
+                valorAnterior = "${current.nombre} • ${fmtMoney(current.montoEstimado, moneda)}",
+                valorNuevo = "Eliminada",
+                duenoPrincipalId = current.duenoId,
+                cuentaId = current.cuentaSugeridaId,
+                destinoId = current.destinoId
+            )
+        }
     }
 
     fun exportLibroMayorCsv(
@@ -2907,6 +4134,7 @@ class AuraRepository(private val dao: AuraDao) {
         val compromisos = dao.getAllCompromisos().first()
         val arqueos = dao.getArqueos().first()
         val movimientos = dao.getAllMovimientos().first()
+        val auditLogsList = dao.getAllAuditLogsRaw()
         val config = dao.getSyncConfig().first() ?: SyncConfigEntity()
 
         val root = JSONObject()
@@ -3084,6 +4312,30 @@ class AuraRepository(private val dao: AuraDao) {
             }
         }
 
+        val auditLogsArr = JSONArray().apply {
+            auditLogsList.forEach { a ->
+                put(JSONObject().apply {
+                    put("id", a.id)
+                    put("usuarioId", a.usuarioId)
+                    put("fechaHora", a.fechaHora)
+                    put("fechaDia", a.fechaDia)
+                    put("mesContable", a.mesContable)
+                    put("accion", a.accion)
+                    put("entidadTipo", a.entidadTipo)
+                    put("entidadId", a.entidadId ?: JSONObject.NULL)
+                    put("titulo", a.titulo)
+                    put("resumenCambio", a.resumenCambio)
+                    put("valorAnterior", a.valorAnterior ?: JSONObject.NULL)
+                    put("valorNuevo", a.valorNuevo ?: JSONObject.NULL)
+                    put("duenoPrincipalId", a.duenoPrincipalId ?: JSONObject.NULL)
+                    put("duenoSecundarioId", a.duenoSecundarioId ?: JSONObject.NULL)
+                    put("cuentaId", a.cuentaId ?: JSONObject.NULL)
+                    put("destinoId", a.destinoId ?: JSONObject.NULL)
+                    put("huboDobleConfirmacion", a.huboDobleConfirmacion)
+                })
+            }
+        }
+
         val dataObj = JSONObject().apply {
             put("usuarios", usuariosArr)
             put("periodos", periodosArr)
@@ -3095,6 +4347,7 @@ class AuraRepository(private val dao: AuraDao) {
             put("compromisos", compromisosArr)
             put("arqueos", arqueosArr)
             put("movimientos", movimientosArr)
+            put("auditLogs", auditLogsArr)
         }
         root.put("data", dataObj)
 
@@ -3106,6 +4359,7 @@ class AuraRepository(private val dao: AuraDao) {
             put("totalDestinos", destinos.size)
             put("totalCategorias", categorias.size)
             put("totalMovimientos", movimientos.size)
+            put("totalAuditLogs", auditLogsList.size)
             put("sumaEntradas", sumaEntradas)
             put("sumaSalidas", sumaSalidas)
         })
@@ -3522,6 +4776,42 @@ class AuraRepository(private val dao: AuraDao) {
             )
         }
 
+        val auditLogsToImport = mutableListOf<AuditLogEntity>()
+        dataObj.optJSONArray("auditLogs")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val id = o.optLong("id", 0L)
+                val accion = o.optString("accion", "").trim()
+                val entidadTipo = o.optString("entidadTipo", "").trim()
+                val titulo = o.optString("titulo", "").trim()
+                if (id <= 0L || accion.isBlank() || entidadTipo.isBlank() || titulo.isBlank()) {
+                    errors.add("Registro de auditoría #$i tiene campos inválidos.")
+                    continue
+                }
+                auditLogsToImport.add(
+                    AuditLogEntity(
+                        id = id,
+                        usuarioId = o.optLong("usuarioId", 1L),
+                        fechaHora = o.optString("fechaHora", ""),
+                        fechaDia = o.optString("fechaDia", ""),
+                        mesContable = o.optString("mesContable", ""),
+                        accion = accion,
+                        entidadTipo = entidadTipo,
+                        entidadId = optNullableLong(o, "entidadId"),
+                        titulo = titulo,
+                        resumenCambio = o.optString("resumenCambio", ""),
+                        valorAnterior = optNullableString(o, "valorAnterior"),
+                        valorNuevo = optNullableString(o, "valorNuevo"),
+                        duenoPrincipalId = optNullableLong(o, "duenoPrincipalId"),
+                        duenoSecundarioId = optNullableLong(o, "duenoSecundarioId"),
+                        cuentaId = optNullableLong(o, "cuentaId"),
+                        destinoId = optNullableLong(o, "destinoId"),
+                        huboDobleConfirmacion = o.optBoolean("huboDobleConfirmacion", false)
+                    )
+                )
+            }
+        }
+
         // Etapa 4: Integridad referencial cruzada
         cuentas.forEach { c ->
             if (c.duenoPrincipalId != null && c.duenoPrincipalId !in duenoIds) {
@@ -3626,7 +4916,8 @@ class AuraRepository(private val dao: AuraDao) {
             compromisos = compromisos,
             arqueos = arqueos,
             movimientos = movimientos,
-            updatedSyncConfig = updatedCfg
+            updatedSyncConfig = updatedCfg,
+            auditLogs = auditLogsToImport
         )
 
         BackupAuditResult(
