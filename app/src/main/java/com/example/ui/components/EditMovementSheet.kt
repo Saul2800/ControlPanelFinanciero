@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,6 +64,7 @@ import com.example.data.model.MovimientoEntity
 import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.belongsToOwner
+import com.example.data.model.isHabilitadaPara
 import com.example.ui.theme.BaseSurfaceDark
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
@@ -102,39 +104,40 @@ fun EditMovementSheet(
     val initialAmount = movimiento.montoSalida ?: movimiento.montoEntrada ?: 0.0
     val initialDestAmount = movimiento.montoEntrada ?: movimiento.montoSalida ?: 0.0
 
-    var amountValue by remember(movimiento.id) {
+    var amountValue by rememberSaveable(movimiento.id, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(if (initialAmount > 0.0) String.format(Locale.US, "%.2f", initialAmount) else ""))
     }
-    var destAmountValue by remember(movimiento.id) {
+    var destAmountValue by rememberSaveable(movimiento.id, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(if (initialDestAmount > 0.0) String.format(Locale.US, "%.2f", initialDestAmount) else ""))
     }
-    var destAmountManuallyEdited by remember(movimiento.id) { mutableStateOf(false) }
+    var destAmountManuallyEdited by rememberSaveable(movimiento.id) { mutableStateOf(false) }
 
-    var selectedFecha by remember(movimiento.id) { mutableStateOf(movimiento.fechaOperacion) }
-    var descripcion by remember(movimiento.id) { mutableStateOf(movimiento.descripcion) }
-    var selectedCatId by remember(movimiento.id) { mutableStateOf(movimiento.categoriaId) }
+    var selectedFecha by rememberSaveable(movimiento.id) { mutableStateOf(movimiento.fechaOperacion) }
+    var descripcion by rememberSaveable(movimiento.id) { mutableStateOf(movimiento.descripcion) }
+    var selectedCatId by rememberSaveable(movimiento.id) { mutableStateOf(movimiento.categoriaId) }
 
-    var duenoOrigId by remember(movimiento.id) {
-        mutableStateOf(movimiento.duenoOrigenId ?: duenos.firstOrNull { !it.dueno.esFondoAhorro }?.dueno?.id ?: 0L)
+    val initialOrigOwnerId = movimiento.duenoOrigenId ?: duenos.firstOrNull { !it.dueno.esFondoAhorro }?.dueno?.id ?: 0L
+    var duenoOrigId by rememberSaveable(movimiento.id) {
+        mutableStateOf(initialOrigOwnerId)
     }
-    var cuentaOrigId by remember(movimiento.id) {
-        mutableStateOf(movimiento.cuentaOrigenId ?: cuentas.firstOrNull { it.cuenta.habilitada }?.cuenta?.id ?: 0L)
+    var cuentaOrigId by rememberSaveable(movimiento.id) {
+        mutableStateOf(movimiento.cuentaOrigenId ?: cuentas.firstOrNull { it.isHabilitadaPara(initialOrigOwnerId) }?.cuenta?.id ?: 0L)
     }
-    var destinoOrigId by remember(movimiento.id) {
+    var destinoOrigId by rememberSaveable(movimiento.id) {
         mutableStateOf(movimiento.destinoOrigenId ?: 0L)
     }
 
-    var duenoDestId by remember(movimiento.id) {
+    var duenoDestId by rememberSaveable(movimiento.id) {
         mutableStateOf(movimiento.duenoDestinoId ?: duenos.firstOrNull { !it.dueno.esFondoAhorro }?.dueno?.id ?: 0L)
     }
-    var cuentaDestId by remember(movimiento.id) {
+    var cuentaDestId by rememberSaveable(movimiento.id) {
         mutableStateOf(movimiento.cuentaDestinoId)
     }
-    var destinoDestId by remember(movimiento.id) {
+    var destinoDestId by rememberSaveable(movimiento.id) {
         mutableStateOf(movimiento.destinoDestinoId)
     }
 
-    var showInlineNewCategory by remember { mutableStateOf(false) }
+    var showInlineNewCategory by rememberSaveable(movimiento.id) { mutableStateOf(false) }
     var showCatMenu by remember { mutableStateOf(false) }
     var showDuenoOrigMenu by remember { mutableStateOf(false) }
     var showCuentaOrigMenu by remember { mutableStateOf(false) }
@@ -154,7 +157,7 @@ fun EditMovementSheet(
     }
 
     val origOwnerAccounts = remember(cuentas, duenoOrigId, movimiento.cuentaOrigenId) {
-        val enabled = cuentas.filter { it.cuenta.habilitada || it.cuenta.id == movimiento.cuentaOrigenId }
+        val enabled = cuentas.filter { it.isHabilitadaPara(duenoOrigId) || it.cuenta.id == movimiento.cuentaOrigenId }
         val owned = enabled.filter { it.belongsToOwner(duenoOrigId) }
         owned.ifEmpty { enabled }
     }
@@ -166,7 +169,7 @@ fun EditMovementSheet(
 
     val effectiveDuenoDestId = if (isReasignacion) duenoOrigId else duenoDestId
     val destOwnerAccounts = remember(cuentas, effectiveDuenoDestId, movimiento.cuentaDestinoId) {
-        val enabled = cuentas.filter { it.cuenta.habilitada || it.cuenta.id == movimiento.cuentaDestinoId }
+        val enabled = cuentas.filter { it.isHabilitadaPara(effectiveDuenoDestId) || it.cuenta.id == movimiento.cuentaDestinoId }
         val owned = enabled.filter { it.belongsToOwner(effectiveDuenoDestId) }
         owned.ifEmpty { enabled }
     }
@@ -513,7 +516,7 @@ fun EditMovementSheet(
                     selectedDuenoId = duenoOrigId,
                     onSelectDueno = { newOwner ->
                         duenoOrigId = newOwner
-                        val accs = cuentas.filter { it.cuenta.habilitada && it.belongsToOwner(newOwner) }
+                        val accs = cuentas.filter { it.isHabilitadaPara(newOwner) && it.belongsToOwner(newOwner) }
                         accs.firstOrNull()?.let { cuentaOrigId = it.cuenta.id }
                         presupuestos.firstOrNull { it.destino.duenoId == newOwner }?.let { destinoOrigId = it.destino.id }
                     },
@@ -585,7 +588,7 @@ fun EditMovementSheet(
                         selectedDuenoId = effectiveDuenoDestId,
                         onSelectDueno = { newOwner ->
                             duenoDestId = newOwner
-                            val accs = cuentas.filter { it.cuenta.habilitada && it.belongsToOwner(newOwner) }
+                            val accs = cuentas.filter { it.isHabilitadaPara(newOwner) && it.belongsToOwner(newOwner) }
                             if (cuentaDestId != null) {
                                 accs.firstOrNull()?.let { cuentaDestId = it.cuenta.id }
                             }

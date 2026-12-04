@@ -226,11 +226,34 @@ data class CuentaResumen(
     val saldoFisico: Double,
     val saldoDisponibleReal: Double, // Saldo físico - compromisos pendientes de esa cuenta
     val desglosePorDueno: Map<Long, Double> = emptyMap(),
-    val desglosePorPresupuesto: Map<Long, Double> = emptyMap()
+    val desglosePorPresupuesto: Map<Long, Double> = emptyMap(),
+    val visiblePorDueno: Map<Long, Boolean> = emptyMap(),
+    val habilitadaPorDueno: Map<Long, Boolean> = emptyMap()
 )
 
 fun CuentaResumen.belongsToOwner(duenoId: Long): Boolean {
-    return cuenta.duenoPrincipalId == duenoId || desglosePorDueno.containsKey(duenoId)
+    return cuenta.duenoPrincipalId == duenoId ||
+        desglosePorDueno.containsKey(duenoId) ||
+        (desglosePorDueno.isEmpty() && cuenta.duenoPrincipalId == null)
+}
+
+fun CuentaResumen.isVisiblePara(duenoId: Long?): Boolean {
+    if (duenoId == null || duenoId <= 0L) return cuenta.visibleEnDashboard
+    return visiblePorDueno[duenoId] ?: cuenta.visibleEnDashboard
+}
+
+fun CuentaResumen.isHabilitadaPara(duenoId: Long?): Boolean {
+    if (duenoId == null || duenoId <= 0L) return cuenta.habilitada
+    return habilitadaPorDueno[duenoId] ?: cuenta.habilitada
+}
+
+fun CuentaResumen.saldoPara(duenoId: Long?): Double {
+    if (duenoId == null || duenoId <= 0L) return saldoFisico
+    return when {
+        desglosePorDueno.containsKey(duenoId) -> desglosePorDueno[duenoId] ?: 0.0
+        desglosePorDueno.isEmpty() && (cuenta.duenoPrincipalId == duenoId || cuenta.duenoPrincipalId == null) -> saldoFisico
+        else -> 0.0
+    }
 }
 
 data class DuenoResumen(
@@ -240,6 +263,7 @@ data class DuenoResumen(
     val compromisosFijos: Double,
     val porcentajePatrimonio: Float,
     val cuentasCount: Int,
+    val cuentasActivasSumadasCount: Int = cuentasCount,
     val gastoMes: Double = 0.0,
     val ingresoMes: Double = 0.0,
     val limitePresupuesto: Double = 0.0,

@@ -1,11 +1,14 @@
 package com.example.ui.components
 
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +20,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -43,14 +47,18 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -58,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.example.data.model.CategoriaEntity
 import com.example.data.model.CompromisoMesEntity
 import com.example.data.model.GastoFijoEntity
@@ -85,8 +95,8 @@ fun CategoriesManagerSheet(
     onDeleteCategory: (categoriaId: Long, replacementCategoriaId: Long?) -> Unit
 ) {
     val dismissKeyboard = rememberDismissKeyboard()
-    var filterTipo by remember { mutableStateOf("TODAS") }
-    var showCreateOverlay by remember { mutableStateOf(false) }
+    var filterTipo by rememberSaveable { mutableStateOf("TODAS") }
+    var showCreateOverlay by rememberSaveable { mutableStateOf(false) }
     var editingCat by remember { mutableStateOf<CategoriaEntity?>(null) }
     var deletingCat by remember { mutableStateOf<CategoriaEntity?>(null) }
 
@@ -377,127 +387,179 @@ private fun EditCategoryOverlayDialog(
     onSubmit: (nombre: String, tipo: String, icono: String) -> Unit
 ) {
     val dismissKeyboard = rememberDismissKeyboard()
-    var nombre by remember(categoria.id) { mutableStateOf(categoria.nombre) }
-    var tipo by remember(categoria.id) { mutableStateOf(categoria.tipo) }
-    var selectedIcon by remember(categoria.id) { mutableStateOf(categoria.icono) }
+    var nombre by rememberSaveable(categoria.id) { mutableStateOf(categoria.nombre) }
+    var tipo by rememberSaveable(categoria.id) { mutableStateOf(categoria.tipo) }
+    var selectedIcon by rememberSaveable(categoria.id) { mutableStateOf(categoria.icono) }
+
+    @Composable
+    fun HeaderSection() {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("Editar Categoría", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            IconButton(onClick = {
+                dismissKeyboard()
+                onDismiss()
+            }) {
+                Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = TextSecondary)
+            }
+        }
+    }
+
+    @Composable
+    fun FormFieldsSection() {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("GASTO" to "Gasto", "INGRESO" to "Ingreso", "AMBOS" to "Ambos").forEach { (key, label) ->
+                val isSel = tipo == key
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isSel) PrimaryLime else CardCerulean)
+                        .clickable {
+                            dismissKeyboard()
+                            tipo = key
+                        }
+                        .padding(vertical = 10.dp)
+                        .testTag("edit_category_type_$key"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(label, color = if (isSel) OnPrimaryDark else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = nombre,
+            onValueChange = { nombre = it },
+            label = { Text("Nombre de la Categoría *", color = TextSecondary) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("edit_category_name_input"),
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
+            shape = RoundedCornerShape(12.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = CardCerulean,
+                unfocusedContainerColor = CardCerulean,
+                focusedBorderColor = PrimaryLime,
+                unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
+                focusedTextColor = TextPrimary,
+                unfocusedTextColor = TextPrimary
+            )
+        )
+
+        Spacer(modifier = Modifier.height(14.dp))
+
+        AuraIconPicker(
+            selectedIcon = selectedIcon,
+            onSelectIcon = { selectedIcon = it },
+            title = "ÍCONO DE CATEGORÍA"
+        )
+    }
+
+    @Composable
+    fun SubmitButton() {
+        Button(
+            onClick = {
+                if (nombre.isNotBlank()) {
+                    dismissKeyboard()
+                    onSubmit(nombre.trim(), tipo, selectedIcon)
+                }
+            },
+            enabled = nombre.isNotBlank(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(50.dp)
+                .testTag("edit_category_submit_btn"),
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = PrimaryLime, contentColor = OnPrimaryDark)
+        ) {
+            Text("Guardar Cambios", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+        }
+    }
 
     Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        onDismissRequest = {
+            dismissKeyboard()
+            onDismiss()
+        },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { win ->
+                WindowCompat.setDecorFitsSystemWindows(win, false)
+                @Suppress("DEPRECATION")
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
+                .statusBarsPadding(),
             contentAlignment = Alignment.BottomCenter
         ) {
-            Column(
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            dismissKeyboard()
+                            onDismiss()
+                        }
+                    )
+            )
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                     .background(BaseSurfaceDark)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {}
-                    )
+                    .pointerInput(Unit) { detectTapGestures { } }
                     .navigationBarsPadding()
                     .imePadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(20.dp)
+                    .padding(horizontal = 20.dp, vertical = 16.dp)
                     .testTag("edit_category_dialog")
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Editar Categoría", color = TextPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    IconButton(onClick = {
-                        dismissKeyboard()
-                        onDismiss()
-                    }) {
-                        Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = TextSecondary)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("GASTO" to "Gasto", "INGRESO" to "Ingreso", "AMBOS" to "Ambos").forEach { (key, label) ->
-                        val isSel = tipo == key
-                        Box(
+                if (maxHeight >= 260.dp) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        HeaderSection()
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(if (isSel) PrimaryLime else CardCerulean)
-                                .clickable {
-                                    dismissKeyboard()
-                                    tipo = key
-                                }
-                                .padding(vertical = 10.dp)
-                                .testTag("edit_category_type_$key"),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .weight(1f, fill = false)
+                                .verticalScroll(rememberScrollState())
                         ) {
-                            Text(label, color = if (isSel) OnPrimaryDark else TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            FormFieldsSection()
+                            Spacer(modifier = Modifier.height(8.dp))
                         }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        SubmitButton()
                     }
-                }
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                OutlinedTextField(
-                    value = nombre,
-                    onValueChange = { nombre = it },
-                    label = { Text("Nombre de la Categoría *", color = TextSecondary) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("edit_category_name_input"),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { dismissKeyboard() }),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = CardCerulean,
-                        unfocusedContainerColor = CardCerulean,
-                        focusedBorderColor = PrimaryLime,
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.15f),
-                        focusedTextColor = TextPrimary,
-                        unfocusedTextColor = TextPrimary
-                    )
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                AuraIconPicker(
-                    selectedIcon = selectedIcon,
-                    onSelectIcon = { selectedIcon = it },
-                    title = "ÍCONO DE CATEGORÍA"
-                )
-
-                Spacer(modifier = Modifier.height(18.dp))
-
-                Button(
-                    onClick = {
-                        if (nombre.isNotBlank()) {
-                            dismissKeyboard()
-                            onSubmit(nombre.trim(), tipo, selectedIcon)
-                        }
-                    },
-                    enabled = nombre.isNotBlank(),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("edit_category_submit_btn"),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = PrimaryLime, contentColor = OnPrimaryDark)
-                ) {
-                    Text("Guardar Cambios", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        HeaderSection()
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FormFieldsSection()
+                        Spacer(modifier = Modifier.height(16.dp))
+                        SubmitButton()
+                    }
                 }
             }
         }

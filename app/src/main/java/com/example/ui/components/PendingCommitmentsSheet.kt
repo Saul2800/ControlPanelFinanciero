@@ -45,6 +45,7 @@ import com.example.data.model.CompromisoMesEntity
 import com.example.data.model.CuentaResumen
 import com.example.data.model.DuenoResumen
 import com.example.data.model.PresupuestoResumen
+import com.example.data.model.isHabilitadaPara
 import com.example.ui.theme.BaseSurfaceDark
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
@@ -215,8 +216,9 @@ fun PendingCommitmentsSheet(
                     else -> Icons.Default.CreditCard
                 }
                 val duenoNombre = duenosMap[comp.duenoId]?.dueno?.nombre
-                val cuentaObj = cuentasMap[comp.cuentaId]?.cuenta
-                val isCuentaEnabled = cuentaObj?.habilitada == true
+                val cuentaRes = cuentasMap[comp.cuentaId]
+                val cuentaObj = cuentaRes?.cuenta
+                val isCuentaEnabled = cuentaRes?.isHabilitadaPara(comp.duenoId) == true
                 val presNombre = presupuestosMap[comp.destinoId]?.destino?.nombre
                 val currency = cuentaObj?.moneda ?: baseCurrency
 
@@ -296,7 +298,7 @@ fun PendingCommitmentsSheet(
                                     fontWeight = FontWeight.Bold
                                 )
                                 val cuentaLabel = cuentaObj?.let {
-                                    if (it.habilitada) it.nombre else "${it.nombre} (Desactivada)"
+                                    if (isCuentaEnabled) it.nombre else "${it.nombre} (Desactivada)"
                                 }
                                 val detailLine = listOfNotNull(
                                     duenoNombre,

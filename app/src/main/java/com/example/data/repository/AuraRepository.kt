@@ -1,7 +1,6 @@
 package com.example.data.repository
 
 import com.example.data.dao.AuraDao
-import com.example.data.database.SeedData
 import com.example.data.model.ArqueoEntity
 import com.example.data.model.AuditLogEntity
 import com.example.data.model.CategoriaEntity
@@ -21,6 +20,8 @@ import com.example.data.model.RespaldoFisico
 import com.example.data.model.Saldo4D
 import com.example.data.model.SyncConfigEntity
 import com.example.data.model.UsuarioEntity
+import com.example.data.preferences.OwnerAccountPrefsSnapshot
+import com.example.data.preferences.OwnerAccountPrefsStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -91,7 +92,10 @@ data class MovementImpactPreview(
     val linkedMovementsCount: Int = 1
 )
 
-class AuraRepository(private val dao: AuraDao) {
+class AuraRepository(
+    private val dao: AuraDao,
+    private val ownerAccountPrefs: OwnerAccountPrefsStore? = null
+) {
 
     val cuentas: Flow<List<CuentaEntity>> = dao.getCuentasActivas()
     val duenos: Flow<List<DuenoEntity>> = dao.getDuenosActivos()
@@ -109,41 +113,42 @@ class AuraRepository(private val dao: AuraDao) {
     fun getCompromisosPorMes(mes: String): Flow<List<CompromisoMesEntity>> =
         dao.getCompromisosPorMes(mes)
 
-    suspend fun ensureInitialized(seedDemoOnEmpty: Boolean) = withContext(Dispatchers.IO) {
-        if (seedDemoOnEmpty) {
-            val existingDuenos = dao.getDuenosActivos().first()
-            if (existingDuenos.isEmpty()) {
-                SeedData.populateDemoData(dao)
+    suspend fun purgeDemoDataIfPresent(forceIfSeeded: Boolean = false): Boolean = withContext(Dispatchers.IO) {
+        val duenos = dao.getAllDuenosRaw()
+        val user = dao.getUsuario().first()
+        val hasDemoData = forceIfSeeded ||
+            user?.email == "carlos@aurafinance.app" ||
+            duenos.any {
+                it.nombre.equals("Carlos", ignoreCase = true) ||
+                it.nombre.equals("Familiar", ignoreCase = true) ||
+                it.nombre.equals("Bóveda Ahorro", ignoreCase = true)
             }
+        if (hasDemoData) {
+            dao.clearAuditLogs()
+            dao.clearMovimientos()
+            dao.clearCompromisos()
+            dao.clearGastosFijos()
+            dao.clearDestinos()
+            dao.clearCuentas()
+            dao.clearDuenos()
+            dao.clearCategorias()
+            dao.clearArqueos()
+            dao.clearPeriodos()
+            dao.clearUsuarios()
+            val currentConfig = dao.getSyncConfig().first() ?: SyncConfigEntity()
+            dao.insertSyncConfig(currentConfig.copy(ultimaSincronizacion = null))
+            ownerAccountPrefs?.clearAll()
+            true
         } else {
-            val existingConfig = dao.getSyncConfig().first()
-            if (existingConfig == null) {
-                dao.insertSyncConfig(SyncConfigEntity())
-            }
+            false
         }
     }
 
-    suspend fun resetDatabase() = withContext(Dispatchers.IO) {
-        dao.clearAuditLogs()
-        dao.clearMovimientos()
-        dao.clearCompromisos()
-        dao.clearGastosFijos()
-        dao.clearDestinos()
-        dao.clearCuentas()
-        dao.clearDuenos()
-        dao.clearCategorias()
-        dao.clearArqueos()
-        dao.clearPeriodos()
-        dao.clearUsuarios()
-        val currentConfig = dao.getSyncConfig().first() ?: SyncConfigEntity()
-        dao.insertSyncConfig(
-            currentConfig.copy(ultimaSincronizacion = null)
-        )
-    }
-
-    suspend fun reloadDemoData() = withContext(Dispatchers.IO) {
-        dao.clearAuditLogs()
-        SeedData.populateDemoData(dao)
+    suspend fun ensureInitialized() = withContext(Dispatchers.IO) {
+        val existingConfig = dao.getSyncConfig().first()
+        if (existingConfig == null) {
+            dao.insertSyncConfig(SyncConfigEntity())
+        }
     }
 
     private suspend fun logAudit(
@@ -242,10 +247,45 @@ class AuraRepository(private val dao: AuraDao) {
         }
     }
 
+    fun isCuentaVisibleForOwner(
+        cuenta: CuentaEntity,
+        duenoId: Long?,
+        prefsSnapshot: OwnerAccountPrefsSnapshot = ownerAccountPrefs?.snapshot() ?: OwnerAccountPrefsSnapshot()
+    ): Boolean = prefsSnapshot.isVisible(cuenta, duenoId)
+
+    fun isCuentaEnabledForOwner(
+        cuenta: CuentaEntity,
+        duenoId: Long?,
+        prefsSnapshot: OwnerAccountPrefsSnapshot = ownerAccountPrefs?.snapshot() ?: OwnerAccountPrefsSnapshot()
+    ): Boolean = prefsSnapshot.isEnabled(cuenta, duenoId)
+
+    fun calculatePatrimonioGlobal(
+        cuentas: List<CuentaEntity>,
+        saldos4D: List<Saldo4D>,
+        paridadUsdMxn: Double = 20.45,
+        baseCurrency: String = "MXN",
+        prefsSnapshot: OwnerAccountPrefsSnapshot = ownerAccountPrefs?.snapshot() ?: OwnerAccountPrefsSnapshot()
+    ): Double {
+        val cuentasMap = cuentas.associateBy { it.id }
+        val total = saldos4D.sumOf { s ->
+            val c = cuentasMap[s.cuentaId] ?: return@sumOf 0.0
+            if (isCuentaVisibleForOwner(c, s.duenoId, prefsSnapshot) &&
+                isCuentaEnabledForOwner(c, s.duenoId, prefsSnapshot)
+            ) {
+                convertToBase(s.saldo, c.moneda, baseCurrency, paridadUsdMxn)
+            } else {
+                0.0
+            }
+        }
+        return round(total * 100.0) / 100.0
+    }
+
     fun calculateCuentasResumen(
         cuentas: List<CuentaEntity>,
         saldos4D: List<Saldo4D>,
-        compromisos: List<CompromisoMesEntity>
+        compromisos: List<CompromisoMesEntity>,
+        duenos: List<DuenoEntity> = emptyList(),
+        prefsSnapshot: OwnerAccountPrefsSnapshot = ownerAccountPrefs?.snapshot() ?: OwnerAccountPrefsSnapshot()
     ): List<CuentaResumen> {
         return cuentas.map { cuenta ->
             val saldosCuenta = saldos4D.filter { it.cuentaId == cuenta.id }
@@ -267,12 +307,28 @@ class AuraRepository(private val dao: AuraDao) {
                 desgloseDestino[s.destinoId] = round(((desgloseDestino[s.destinoId] ?: 0.0) + s.saldo) * 100.0) / 100.0
             }
 
+            val ownerIds = buildSet {
+                addAll(desgloseDueno.keys)
+                cuenta.duenoPrincipalId?.let { add(it) }
+                duenos.forEach { add(it.id) }
+                prefsSnapshot.visibilityOverrides.keys.filter { it.first == cuenta.id }.forEach { add(it.second) }
+                prefsSnapshot.enabledOverrides.keys.filter { it.first == cuenta.id }.forEach { add(it.second) }
+            }
+            val visiblePorDueno = ownerIds.associateWith { dId ->
+                isCuentaVisibleForOwner(cuenta, dId, prefsSnapshot)
+            }
+            val habilitadaPorDueno = ownerIds.associateWith { dId ->
+                isCuentaEnabledForOwner(cuenta, dId, prefsSnapshot)
+            }
+
             CuentaResumen(
                 cuenta = cuenta,
                 saldoFisico = saldoFisico,
                 saldoDisponibleReal = disponibleReal,
                 desglosePorDueno = desgloseDueno,
-                desglosePorPresupuesto = desgloseDestino
+                desglosePorPresupuesto = desgloseDestino,
+                visiblePorDueno = visiblePorDueno,
+                habilitadaPorDueno = habilitadaPorDueno
             )
         }
     }
@@ -303,10 +359,10 @@ class AuraRepository(private val dao: AuraDao) {
         presupuestos: List<PresupuestoResumen>,
         mesActual: String,
         paridadUsdMxn: Double = 20.45,
-        baseCurrency: String = "MXN"
+        baseCurrency: String = "MXN",
+        prefsSnapshot: OwnerAccountPrefsSnapshot = ownerAccountPrefs?.snapshot() ?: OwnerAccountPrefsSnapshot()
     ): List<DuenoResumen> {
         val cuentasMap = cuentas.associateBy { it.id }
-        val visibleCuentaIds = cuentas.filter { it.visibleEnDashboard && it.habilitada }.map { it.id }.toSet()
 
         fun saldoToBase(s: Saldo4D): Double {
             val moneda = cuentasMap[s.cuentaId]?.moneda ?: baseCurrency
@@ -314,12 +370,20 @@ class AuraRepository(private val dao: AuraDao) {
         }
 
         val totalPatrimonioVisibleGlobal = saldos4D
-            .filter { it.cuentaId in visibleCuentaIds }
+            .filter { s ->
+                val c = cuentasMap[s.cuentaId] ?: return@filter false
+                isCuentaVisibleForOwner(c, s.duenoId, prefsSnapshot) &&
+                    isCuentaEnabledForOwner(c, s.duenoId, prefsSnapshot)
+            }
             .sumOf { saldoToBase(it) }
 
         return duenos.map { dueno ->
             val saldosDuenoAll = saldos4D.filter { it.duenoId == dueno.id }
-            val saldosDuenoVisibles = saldosDuenoAll.filter { it.cuentaId in visibleCuentaIds }
+            val saldosDuenoVisibles = saldosDuenoAll.filter { s ->
+                val c = cuentasMap[s.cuentaId] ?: return@filter false
+                isCuentaVisibleForOwner(c, dueno.id, prefsSnapshot) &&
+                    isCuentaEnabledForOwner(c, dueno.id, prefsSnapshot)
+            }
             val saldoFisico = round(saldosDuenoVisibles.sumOf { saldoToBase(it) } * 100.0) / 100.0
 
             val fijosPendientes = round(
@@ -337,9 +401,20 @@ class AuraRepository(private val dao: AuraDao) {
                 ((saldoFisico / totalPatrimonioVisibleGlobal) * 100).toFloat()
             } else 0f
 
-            val cuentasFromSaldos = saldosDuenoAll.map { it.cuentaId }.toSet()
-            val cuentasOwned = cuentas.filter { it.duenoPrincipalId == dueno.id }.map { it.id }.toSet()
-            val cuentasAsociadas = (cuentasFromSaldos + cuentasOwned).size
+            val saldosCuentaIdsForOwner = saldosDuenoAll.map { it.cuentaId }.toSet()
+            val allSaldosCuentaIds = saldos4D.map { it.cuentaId }.toSet()
+            val ownerAccountIds = cuentas.filter { c ->
+                c.id in saldosCuentaIdsForOwner ||
+                    c.duenoPrincipalId == dueno.id ||
+                    (c.id !in allSaldosCuentaIds && c.duenoPrincipalId == null)
+            }.map { it.id }.toSet()
+
+            val cuentasAsociadas = ownerAccountIds.size
+            val cuentasActivasSumadas = ownerAccountIds.count { cId ->
+                val c = cuentasMap[cId] ?: return@count false
+                isCuentaVisibleForOwner(c, dueno.id, prefsSnapshot) &&
+                    isCuentaEnabledForOwner(c, dueno.id, prefsSnapshot)
+            }
 
             val movsMes = movimientos.filter { it.mesContable == mesActual }
             val gastoMes = round(
@@ -372,6 +447,7 @@ class AuraRepository(private val dao: AuraDao) {
                 compromisosFijos = fijosPendientes,
                 porcentajePatrimonio = pctPatrimonio,
                 cuentasCount = cuentasAsociadas,
+                cuentasActivasSumadasCount = cuentasActivasSumadas,
                 gastoMes = gastoMes,
                 ingresoMes = ingresoMes,
                 limitePresupuesto = limiteDinamico,
@@ -502,10 +578,10 @@ class AuraRepository(private val dao: AuraDao) {
         movimientos: List<MovimientoEntity>,
         mesActual: String,
         paridadUsdMxn: Double = 20.45,
-        baseCurrency: String = "MXN"
+        baseCurrency: String = "MXN",
+        prefsSnapshot: OwnerAccountPrefsSnapshot = ownerAccountPrefs?.snapshot() ?: OwnerAccountPrefsSnapshot()
     ): List<PresupuestoResumen> {
         val cuentasMap = cuentas.associateBy { it.id }
-        val includedCuentaIds = cuentas.filter { it.visibleEnDashboard && it.habilitada }.map { it.id }.toSet()
 
         fun amountToBase(amount: Double, cuentaId: Long?): Double {
             val moneda = cuentaId?.let { cuentasMap[it]?.moneda } ?: baseCurrency
@@ -514,7 +590,11 @@ class AuraRepository(private val dao: AuraDao) {
 
         return destinos.map { dest ->
             val dueno = duenos.find { it.id == dest.duenoId }
-            val saldosDestino = saldos4D.filter { it.destinoId == dest.id && it.cuentaId in includedCuentaIds }
+            // Apartados mantiene visibles las cuentas ocultadas de la suma global; solo excluye cuentas/partes desactivadas.
+            val saldosDestino = saldos4D.filter { s ->
+                s.destinoId == dest.id &&
+                    (cuentasMap[s.cuentaId]?.let { isCuentaEnabledForOwner(it, dest.duenoId, prefsSnapshot) } == true)
+            }
             val saldoDisponible = round(
                 saldosDestino.sumOf { amountToBase(it.saldo, it.cuentaId) } * 100.0
             ) / 100.0
@@ -789,14 +869,23 @@ class AuraRepository(private val dao: AuraDao) {
 
     // --- OPERACIONES FINANCIERAS ATÓMICAS ---
 
-    private suspend fun requireCuentaHabilitada(cuentaId: Long, role: String = "seleccionada"): String? {
+    private suspend fun requireCuentaHabilitada(
+        cuentaId: Long,
+        role: String = "seleccionada",
+        duenoId: Long? = null
+    ): String? {
         val cuenta = dao.getCuentaById(cuentaId)
             ?: return "La cuenta $role no existe"
         if (!cuenta.activa) {
             return "La cuenta '${cuenta.nombre}' fue eliminada"
         }
-        if (!cuenta.habilitada) {
-            return "La cuenta '${cuenta.nombre}' está desactivada. Actívala en Detalles de Cuenta para operar con ella."
+        if (!isCuentaEnabledForOwner(cuenta, duenoId)) {
+            val duenoNombre = duenoId?.let { dao.getDuenoById(it)?.nombre }
+            return if (duenoNombre != null) {
+                "La cuenta '${cuenta.nombre}' está desactivada para $duenoNombre. Actívala en Detalles de Cuenta para operar con ella."
+            } else {
+                "La cuenta '${cuenta.nombre}' está desactivada. Actívala en Detalles de Cuenta para operar con ella."
+            }
         }
         return null
     }
@@ -815,7 +904,10 @@ class AuraRepository(private val dao: AuraDao) {
         destinoRespaldoId: Long? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
-        requireCuentaHabilitada(cuentaOrigenId, "origen")?.let { return@withContext Result.failure(Exception(it)) }
+        requireCuentaHabilitada(cuentaOrigenId, "origen", duenoOrigenId)?.let { return@withContext Result.failure(Exception(it)) }
+        if (usarPrestamoSiNoAlcanza && duenoRespaldoId != null && destinoRespaldoId != null) {
+            requireCuentaHabilitada(cuentaOrigenId, "de respaldo", duenoRespaldoId)?.let { return@withContext Result.failure(Exception(it)) }
+        }
         ensurePeriodoAbierto(mesContable)
         val allMovs = dao.getAllMovimientos().first()
         val saldos = calculateSaldos4D(allMovs)
@@ -896,7 +988,7 @@ class AuraRepository(private val dao: AuraDao) {
         asignaciones: List<Pair<Long, Double>>
     ): Result<Unit> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
-        requireCuentaHabilitada(cuentaDestinoId, "destino")?.let { return@withContext Result.failure(Exception(it)) }
+        requireCuentaHabilitada(cuentaDestinoId, "destino", duenoDestinoId)?.let { return@withContext Result.failure(Exception(it)) }
         ensurePeriodoAbierto(mesContable)
         val parentId = UUID.randomUUID().toString()
         val list = asignaciones.map { (destinoId, monto) ->
@@ -948,8 +1040,8 @@ class AuraRepository(private val dao: AuraDao) {
         descripcion: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
-        requireCuentaHabilitada(cuentaOrigenId, "origen")?.let { return@withContext Result.failure(Exception(it)) }
-        requireCuentaHabilitada(cuentaDestinoId, "destino")?.let { return@withContext Result.failure(Exception(it)) }
+        requireCuentaHabilitada(cuentaOrigenId, "origen", duenoId)?.let { return@withContext Result.failure(Exception(it)) }
+        requireCuentaHabilitada(cuentaDestinoId, "destino", duenoId)?.let { return@withContext Result.failure(Exception(it)) }
         ensurePeriodoAbierto(mesContable)
         val mov = MovimientoEntity(
             usuarioId = 1,
@@ -1001,7 +1093,7 @@ class AuraRepository(private val dao: AuraDao) {
         skipAudit: Boolean = false
     ): Result<Unit> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
-        requireCuentaHabilitada(cuentaId)?.let { return@withContext Result.failure(Exception(it)) }
+        requireCuentaHabilitada(cuentaId, duenoId = duenoId)?.let { return@withContext Result.failure(Exception(it)) }
         ensurePeriodoAbierto(mesContable)
         val mov = MovimientoEntity(
             usuarioId = 1,
@@ -1054,7 +1146,7 @@ class AuraRepository(private val dao: AuraDao) {
         fecha: String = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
     ): Result<Unit> = withContext(Dispatchers.IO) {
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
-        requireCuentaHabilitada(cuentaId)?.let { return@withContext Result.failure(Exception(it)) }
+        requireCuentaHabilitada(cuentaId, duenoId = duenoAbsorbeId)?.let { return@withContext Result.failure(Exception(it)) }
         ensurePeriodoAbierto(mesContable)
         val diferencia = round((saldoFisicoReal - saldoTeorico) * 100.0) / 100.0
 
@@ -1155,7 +1247,7 @@ class AuraRepository(private val dao: AuraDao) {
         }
 
         requirePeriodoAbierto(targetPaymentMes)?.let { return@withContext Result.failure(Exception(it)) }
-        requireCuentaHabilitada(comp.cuentaId, "asociada")?.let { return@withContext Result.failure(Exception(it)) }
+        requireCuentaHabilitada(comp.cuentaId, "asociada", comp.duenoId)?.let { return@withContext Result.failure(Exception(it)) }
         ensurePeriodoAbierto(targetPaymentMes)
 
         val isRezagado = comp.mesContable != targetPaymentMes
@@ -1252,9 +1344,7 @@ class AuraRepository(private val dao: AuraDao) {
         val cuentasMap = dao.getCuentasActivas().first().associateBy { it.id }
         val cuentaOrig = cuentasMap[cuentaAcreedorId]
             ?: return@withContext Result.failure(Exception("Cuenta de origen no encontrada"))
-        if (!cuentaOrig.habilitada) {
-            return@withContext Result.failure(Exception("La cuenta '${cuentaOrig.nombre}' está desactivada"))
-        }
+        requireCuentaHabilitada(cuentaAcreedorId, "origen", duenoAcreedorId)?.let { return@withContext Result.failure(Exception(it)) }
         val config = dao.getSyncConfig().first()
         val paridad = (config?.paridadUsdMxn ?: 20.45).takeIf { it > 0.0 } ?: 20.45
 
@@ -1320,9 +1410,7 @@ class AuraRepository(private val dao: AuraDao) {
                 ?: return@withContext Result.failure(Exception("Selecciona el apartado destino"))
             val cuentaDest = cuentasMap[cDestId]
                 ?: return@withContext Result.failure(Exception("Cuenta destino no encontrada"))
-            if (!cuentaDest.habilitada) {
-                return@withContext Result.failure(Exception("La cuenta destino '${cuentaDest.nombre}' está desactivada"))
-            }
+            requireCuentaHabilitada(cDestId, "destino", duenoDeudorId)?.let { return@withContext Result.failure(Exception(it)) }
 
             val rate = when {
                 cuentaOrig.moneda == "USD" && cuentaDest.moneda == "MXN" -> paridad
@@ -1410,14 +1498,10 @@ class AuraRepository(private val dao: AuraDao) {
         val cuentasMap = dao.getCuentasActivas().first().associateBy { it.id }
         val cuentaOrig = cuentasMap[cuentaOrigenId]
             ?: return@withContext Result.failure(Exception("Cuenta origen no encontrada"))
-        if (!cuentaOrig.habilitada) {
-            return@withContext Result.failure(Exception("La cuenta origen '${cuentaOrig.nombre}' está desactivada"))
-        }
+        requireCuentaHabilitada(cuentaOrigenId, "origen", duenoDeudorId)?.let { return@withContext Result.failure(Exception(it)) }
         val cuentaDest = cuentasMap[cuentaDestinoId]
             ?: return@withContext Result.failure(Exception("Cuenta destino no encontrada"))
-        if (!cuentaDest.habilitada) {
-            return@withContext Result.failure(Exception("La cuenta destino '${cuentaDest.nombre}' está desactivada"))
-        }
+        requireCuentaHabilitada(cuentaDestinoId, "destino", duenoAcreedorId)?.let { return@withContext Result.failure(Exception(it)) }
 
         val config = dao.getSyncConfig().first()
         val paridad = (config?.paridadUsdMxn ?: 20.45).takeIf { it > 0.0 } ?: 20.45
@@ -1792,10 +1876,10 @@ class AuraRepository(private val dao: AuraDao) {
             }
 
             listOfNotNull(
-                normalized.cuentaOrigenId,
-                normalized.cuentaDestinoId
-            ).distinct().forEach { cId ->
-                requireCuentaHabilitada(cId)?.let { reason ->
+                normalized.cuentaOrigenId?.let { it to normalized.duenoOrigenId },
+                normalized.cuentaDestinoId?.let { it to normalized.duenoDestinoId }
+            ).distinct().forEach { (cId, dId) ->
+                requireCuentaHabilitada(cId, duenoId = dId)?.let { reason ->
                     return@withContext Result.success(MovementImpactPreview(isBlocked = true, blockReason = reason))
                 }
             }
@@ -2162,33 +2246,123 @@ class AuraRepository(private val dao: AuraDao) {
         }
     }
 
-    suspend fun updateCuentaVisibility(cuentaId: Long, visible: Boolean) = withContext(Dispatchers.IO) {
-        val cuenta = dao.getCuentaById(cuentaId) ?: return@withContext
-        dao.updateCuenta(cuenta.copy(visibleEnDashboard = visible))
+    private suspend fun getParticipatingOwnerIds(cuenta: CuentaEntity): Set<Long> {
+        val allMovs = dao.getAllMovimientos().first()
+        val saldos = calculateSaldos4D(allMovs).filter { it.cuentaId == cuenta.id }
+        val prefsSnap = ownerAccountPrefs?.snapshot()
+        return buildSet {
+            cuenta.duenoPrincipalId?.let { add(it) }
+            saldos.forEach { add(it.duenoId) }
+            prefsSnap?.visibilityOverrides?.keys?.filter { it.first == cuenta.id }?.forEach { add(it.second) }
+            prefsSnap?.enabledOverrides?.keys?.filter { it.first == cuenta.id }?.forEach { add(it.second) }
+        }
     }
 
-    suspend fun updateCuentaHabilitada(cuentaId: Long, habilitada: Boolean) = withContext(Dispatchers.IO) {
-        val cuenta = dao.getCuentaById(cuentaId) ?: return@withContext
-        dao.updateCuenta(cuenta.copy(habilitada = habilitada))
-        logAudit(
-            accion = "EDITADO",
-            entidadTipo = "CUENTA",
-            entidadId = cuentaId,
-            titulo = "Cuenta ${if (habilitada) "habilitada" else "desactivada"}: ${cuenta.nombre}",
-            resumenCambio = "Disponibilidad: ${if (cuenta.habilitada) "Activa" else "Desactivada"} → ${if (habilitada) "Activa" else "Desactivada"}",
-            valorAnterior = if (cuenta.habilitada) "Activa" else "Desactivada",
-            valorNuevo = if (habilitada) "Activa" else "Desactivada",
-            duenoPrincipalId = cuenta.duenoPrincipalId,
-            cuentaId = cuentaId
-        )
+    suspend fun updateCuentaVisibility(cuentaId: Long, visible: Boolean, duenoId: Long? = null) = withContext(Dispatchers.IO) {
+        updateCuentasVisibility(mapOf(cuentaId to visible), duenoId = duenoId)
     }
 
-    suspend fun updateCuentasVisibility(visibilityMap: Map<Long, Boolean>) = withContext(Dispatchers.IO) {
-        for ((cuentaId, visible) in visibilityMap) {
-            val cuenta = dao.getCuentaById(cuentaId) ?: continue
-            if (!cuenta.habilitada) continue
-            if (cuenta.visibleEnDashboard != visible) {
-                dao.updateCuenta(cuenta.copy(visibleEnDashboard = visible))
+    suspend fun updateCuentaHabilitada(cuentaId: Long, habilitada: Boolean, duenoId: Long? = null) = withContext(Dispatchers.IO) {
+        val cuenta = dao.getCuentaById(cuentaId) ?: return@withContext
+        val owners = getParticipatingOwnerIds(cuenta)
+        val targetOwnerId = duenoId?.takeIf { it > 0L }
+        if (targetOwnerId != null && ownerAccountPrefs != null) {
+            val snapshotBefore = ownerAccountPrefs.snapshot()
+            val prevForOwner = snapshotBefore.isEnabled(cuenta, targetOwnerId)
+            val updates = LinkedHashMap<Pair<Long, Long>, Boolean>()
+            for (oId in owners) {
+                if (oId != targetOwnerId && (cuentaId to oId) !in snapshotBefore.enabledOverrides) {
+                    updates[cuentaId to oId] = cuenta.habilitada
+                }
+            }
+            updates[cuentaId to targetOwnerId] = habilitada
+            ownerAccountPrefs.setEnabledOverrides(updates)
+
+            val effectiveAfter = ownerAccountPrefs.snapshot()
+            val anyEnabled = (owners + targetOwnerId).any { effectiveAfter.isEnabled(cuenta, it) }
+            if (cuenta.habilitada != anyEnabled) {
+                dao.updateCuenta(cuenta.copy(habilitada = anyEnabled))
+            }
+
+            val duenoNombre = dao.getDuenoById(targetOwnerId)?.nombre
+            val scopeSuffix = if (owners.size > 1 && duenoNombre != null) " ($duenoNombre)" else ""
+            logAudit(
+                accion = "EDITADO",
+                entidadTipo = "CUENTA",
+                entidadId = cuentaId,
+                titulo = "Cuenta ${if (habilitada) "habilitada" else "desactivada"}$scopeSuffix: ${cuenta.nombre}",
+                resumenCambio = "Disponibilidad$scopeSuffix: ${if (prevForOwner) "Activa" else "Desactivada"} → ${if (habilitada) "Activa" else "Desactivada"}",
+                valorAnterior = if (prevForOwner) "Activa" else "Desactivada",
+                valorNuevo = if (habilitada) "Activa" else "Desactivada",
+                duenoPrincipalId = targetOwnerId,
+                cuentaId = cuentaId
+            )
+        } else {
+            if (ownerAccountPrefs != null && owners.isNotEmpty()) {
+                ownerAccountPrefs.setEnabledOverrides(owners.associate { (cuentaId to it) to habilitada })
+            }
+            dao.updateCuenta(cuenta.copy(habilitada = habilitada))
+            logAudit(
+                accion = "EDITADO",
+                entidadTipo = "CUENTA",
+                entidadId = cuentaId,
+                titulo = "Cuenta ${if (habilitada) "habilitada" else "desactivada"}: ${cuenta.nombre}",
+                resumenCambio = "Disponibilidad: ${if (cuenta.habilitada) "Activa" else "Desactivada"} → ${if (habilitada) "Activa" else "Desactivada"}",
+                valorAnterior = if (cuenta.habilitada) "Activa" else "Desactivada",
+                valorNuevo = if (habilitada) "Activa" else "Desactivada",
+                duenoPrincipalId = cuenta.duenoPrincipalId,
+                cuentaId = cuentaId
+            )
+        }
+    }
+
+    suspend fun updateCuentasVisibility(visibilityMap: Map<Long, Boolean>, duenoId: Long? = null) = withContext(Dispatchers.IO) {
+        val targetOwnerId = duenoId?.takeIf { it > 0L }
+        if (targetOwnerId != null && ownerAccountPrefs != null) {
+            val allMovs = dao.getAllMovimientos().first()
+            val saldosByCuenta = calculateSaldos4D(allMovs).groupBy { it.cuentaId }
+            val snapshotBefore = ownerAccountPrefs.snapshot()
+            val updates = LinkedHashMap<Pair<Long, Long>, Boolean>()
+            val cuentaUpdates = mutableListOf<CuentaEntity>()
+
+            for ((cuentaId, visible) in visibilityMap) {
+                val cuenta = dao.getCuentaById(cuentaId) ?: continue
+                if (!isCuentaEnabledForOwner(cuenta, targetOwnerId, snapshotBefore)) continue
+                val owners = buildSet {
+                    cuenta.duenoPrincipalId?.let { add(it) }
+                    saldosByCuenta[cuentaId]?.forEach { add(it.duenoId) }
+                    snapshotBefore.visibilityOverrides.keys.filter { it.first == cuentaId }.forEach { add(it.second) }
+                    snapshotBefore.enabledOverrides.keys.filter { it.first == cuentaId }.forEach { add(it.second) }
+                }
+                for (oId in owners) {
+                    if (oId != targetOwnerId && (cuentaId to oId) !in snapshotBefore.visibilityOverrides) {
+                        updates[cuentaId to oId] = cuenta.visibleEnDashboard
+                    }
+                }
+                updates[cuentaId to targetOwnerId] = visible
+                val mergedMap = snapshotBefore.visibilityOverrides + updates
+                val anyVisible = (owners + targetOwnerId).any { mergedMap[cuentaId to it] ?: cuenta.visibleEnDashboard }
+                if (cuenta.visibleEnDashboard != anyVisible) {
+                    cuentaUpdates.add(cuenta.copy(visibleEnDashboard = anyVisible))
+                }
+            }
+            ownerAccountPrefs.setVisibleOverrides(updates)
+            for (c in cuentaUpdates) {
+                dao.updateCuenta(c)
+            }
+        } else {
+            for ((cuentaId, visible) in visibilityMap) {
+                val cuenta = dao.getCuentaById(cuentaId) ?: continue
+                if (!cuenta.habilitada) continue
+                if (ownerAccountPrefs != null) {
+                    val owners = getParticipatingOwnerIds(cuenta)
+                    if (owners.isNotEmpty()) {
+                        ownerAccountPrefs.setVisibleOverrides(owners.associate { (cuentaId to it) to visible })
+                    }
+                }
+                if (cuenta.visibleEnDashboard != visible) {
+                    dao.updateCuenta(cuenta.copy(visibleEnDashboard = visible))
+                }
             }
         }
     }
@@ -2659,8 +2833,8 @@ class AuraRepository(private val dao: AuraDao) {
                 ?: return@withContext Result.failure(Exception("El dueño acreedor seleccionado no existe"))
             val acreedorCuenta = dao.getCuentaById(acreedorCuentaId)
                 ?: return@withContext Result.failure(Exception("La cuenta acreedora seleccionada no existe"))
-            if (!acreedorCuenta.activa || !acreedorCuenta.habilitada) {
-                return@withContext Result.failure(Exception("La cuenta acreedora '${acreedorCuenta.nombre}' está desactivada"))
+            requireCuentaHabilitada(acreedorCuentaId, "acreedora", acreedorDuenoId)?.let {
+                return@withContext Result.failure(Exception(it))
             }
             val acreedorDestino = dao.getDestinoById(acreedorDestinoId)
                 ?: return@withContext Result.failure(Exception("El apartado acreedor seleccionado no existe"))
@@ -2889,8 +3063,12 @@ class AuraRepository(private val dao: AuraDao) {
         }
         val targetCuenta = dao.getCuentaById(cuentaId)
             ?: return@withContext Result.failure(Exception("Cuenta no encontrada"))
-        if (!targetCuenta.activa || !targetCuenta.habilitada) {
-            return@withContext Result.failure(Exception("La cuenta seleccionada no está activa o está desactivada"))
+        if (!targetCuenta.activa) {
+            return@withContext Result.failure(Exception("La cuenta seleccionada no está activa"))
+        }
+        val alreadyLinkedEnabled = isCuentaEnabledForOwner(targetCuenta, duenoId)
+        if (!alreadyLinkedEnabled) {
+            return@withContext Result.failure(Exception("La cuenta '${targetCuenta.nombre}' está desactivada para este dueño"))
         }
         val dueno = dao.getDuenoById(duenoId)
             ?: return@withContext Result.failure(Exception("Dueño no encontrado"))
@@ -2939,6 +3117,13 @@ class AuraRepository(private val dao: AuraDao) {
                 destinoId = destinoGeneralId,
                 mesContable = mesContable
             )
+            if (ownerAccountPrefs != null) {
+                ownerAccountPrefs.setEnabledForOwner(cuentaId, duenoId, true)
+                ownerAccountPrefs.setVisibleForOwner(cuentaId, duenoId, true)
+                if (!targetCuenta.visibleEnDashboard) {
+                    dao.updateCuenta(targetCuenta.copy(visibleEnDashboard = true))
+                }
+            }
             return@withContext Result.success(Unit)
         }
 
@@ -2947,8 +3132,8 @@ class AuraRepository(private val dao: AuraDao) {
         }
         val origenCuenta = dao.getCuentaById(cuentaOrigenId)
             ?: return@withContext Result.failure(Exception("Cuenta origen no encontrada"))
-        if (!origenCuenta.activa || !origenCuenta.habilitada) {
-            return@withContext Result.failure(Exception("La cuenta origen no está activa o está desactivada"))
+        requireCuentaHabilitada(cuentaOrigenId, "origen", duenoId)?.let {
+            return@withContext Result.failure(Exception(it))
         }
 
         val allMovs = dao.getAllMovimientos().first()
@@ -3028,6 +3213,13 @@ class AuraRepository(private val dao: AuraDao) {
             destinoId = destinoGeneralId,
             mesContable = mesContable
         )
+        if (ownerAccountPrefs != null) {
+            ownerAccountPrefs.setEnabledForOwner(cuentaId, duenoId, true)
+            ownerAccountPrefs.setVisibleForOwner(cuentaId, duenoId, true)
+            if (!targetCuenta.visibleEnDashboard) {
+                dao.updateCuenta(targetCuenta.copy(visibleEnDashboard = true))
+            }
+        }
         Result.success(Unit)
     }
 
@@ -3141,6 +3333,7 @@ class AuraRepository(private val dao: AuraDao) {
         } else {
             dao.deleteCuentaById(cuentaId)
         }
+        ownerAccountPrefs?.clearAccount(cuentaId)
         logAudit(
             accion = "ELIMINADO",
             entidadTipo = "CUENTA",
@@ -3188,6 +3381,12 @@ class AuraRepository(private val dao: AuraDao) {
                 val targetCuenta = dao.getCuentaById(targetCuentaId)
                 if (targetCuenta == null || !targetCuenta.activa || !targetCuenta.habilitada) {
                     return@withContext Result.failure(Exception("La cuenta destino no existe o está desactivada."))
+                }
+                val ownersInTransfer = saldosCuenta.map { it.duenoId }.distinct()
+                for (oId in ownersInTransfer) {
+                    requireCuentaHabilitada(targetCuentaId, "destino", oId)?.let {
+                        return@withContext Result.failure(Exception(it))
+                    }
                 }
 
                 val config = dao.getSyncConfig().first()
@@ -3391,7 +3590,7 @@ class AuraRepository(private val dao: AuraDao) {
         var hasForeignCurrency = false
 
         for ((cuentaId, montoCuenta) in consolidated) {
-            requireCuentaHabilitada(cuentaId, "origen")?.let { return@withContext Result.failure(Exception(it)) }
+            requireCuentaHabilitada(cuentaId, "origen", duenoId)?.let { return@withContext Result.failure(Exception(it)) }
             val cuenta = dao.getCuentaById(cuentaId)
                 ?: return@withContext Result.failure(Exception("Cuenta origen no encontrada"))
 
@@ -3978,7 +4177,7 @@ class AuraRepository(private val dao: AuraDao) {
             return@withContext Result.failure(Exception("El monto estimado debe ser mayor a $0.00"))
         }
         requirePeriodoAbierto(mesContable)?.let { return@withContext Result.failure(Exception(it)) }
-        requireCuentaHabilitada(cuentaSugeridaId, "sugerida")?.let { return@withContext Result.failure(Exception(it)) }
+        requireCuentaHabilitada(cuentaSugeridaId, "sugerida", duenoId)?.let { return@withContext Result.failure(Exception(it)) }
 
         val current = dao.getGastoFijoById(gastoFijoId)
             ?: return@withContext Result.failure(Exception("La plantilla de gasto fijo no existe"))

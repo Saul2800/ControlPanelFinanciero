@@ -58,6 +58,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,6 +83,7 @@ import com.example.data.model.MovimientoEntity
 import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.belongsToOwner
+import com.example.data.model.isHabilitadaPara
 import com.example.data.repository.DeleteResolutionMode
 import com.example.ui.theme.BaseSurfaceDark
 import com.example.ui.theme.CardCerulean
@@ -515,15 +517,17 @@ fun NewFixedExpenseSheet(
     } ?: ""
 
     val regularDuenos = duenos.filter { !it.dueno.esFondoAhorro }
-    var nombre by remember(editingGastoFijo?.id) { mutableStateOf(editingGastoFijo?.nombre ?: "") }
-    var amountValue by remember(editingGastoFijo?.id) { mutableStateOf(TextFieldValue(initialAmountText)) }
-    var diaVencimiento by remember(editingGastoFijo?.id) { mutableIntStateOf(editingGastoFijo?.diaVencimiento ?: 10) }
-    var frecuenciaMeses by remember(editingGastoFijo?.id) { mutableIntStateOf(initialFreq) }
-    var customFreqMode by remember(editingGastoFijo?.id) {
+    var nombre by rememberSaveable(editingGastoFijo?.id) { mutableStateOf(editingGastoFijo?.nombre ?: "") }
+    var amountValue by rememberSaveable(editingGastoFijo?.id, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initialAmountText))
+    }
+    var diaVencimiento by rememberSaveable(editingGastoFijo?.id) { mutableIntStateOf(editingGastoFijo?.diaVencimiento ?: 10) }
+    var frecuenciaMeses by rememberSaveable(editingGastoFijo?.id) { mutableIntStateOf(initialFreq) }
+    var customFreqMode by rememberSaveable(editingGastoFijo?.id) {
         mutableStateOf(initialFreq !in setOf(1, 2, 3, 6, 12))
     }
 
-    var selectedDuenoId by remember(editingGastoFijo?.id) {
+    var selectedDuenoId by rememberSaveable(editingGastoFijo?.id) {
         mutableStateOf(
             editingGastoFijo?.duenoId
                 ?: regularDuenos.firstOrNull()?.dueno?.id
@@ -531,31 +535,54 @@ fun NewFixedExpenseSheet(
                 ?: 0L
         )
     }
+    LaunchedEffect(duenos) {
+        if (duenos.isNotEmpty() && duenos.none { it.dueno.id == selectedDuenoId }) {
+            selectedDuenoId = regularDuenos.firstOrNull()?.dueno?.id ?: duenos.first().dueno.id
+        }
+    }
     val duenoPresupuestos = presupuestos.filter { it.destino.duenoId == selectedDuenoId }
-    var selectedDestinoId by remember(selectedDuenoId, duenoPresupuestos, editingGastoFijo?.id) {
+    var selectedDestinoId by rememberSaveable(selectedDuenoId, editingGastoFijo?.id) {
         val preferred = editingGastoFijo?.destinoId
             ?.takeIf { prefId -> duenoPresupuestos.any { it.destino.id == prefId } }
         mutableStateOf(preferred ?: duenoPresupuestos.firstOrNull()?.destino?.id ?: 0L)
     }
-    val enabledCuentas = cuentas.filter { it.cuenta.habilitada }
+    LaunchedEffect(selectedDuenoId, duenoPresupuestos) {
+        if (duenoPresupuestos.isNotEmpty() && duenoPresupuestos.none { it.destino.id == selectedDestinoId }) {
+            selectedDestinoId = duenoPresupuestos.first().destino.id
+        }
+    }
+    val enabledCuentas = cuentas.filter { c ->
+        val owners = duenos.filter { c.belongsToOwner(it.dueno.id) }
+        if (owners.isEmpty()) c.cuenta.habilitada else owners.any { c.isHabilitadaPara(it.dueno.id) }
+    }
     val ownerCuentas = cuentas.filter { it.belongsToOwner(selectedDuenoId) }
-    val enabledOwnerCuentas = ownerCuentas.filter { it.cuenta.habilitada }
-    var selectedCuentaId by remember(selectedDuenoId, enabledOwnerCuentas, editingGastoFijo?.id) {
+    val enabledOwnerCuentas = ownerCuentas.filter { it.isHabilitadaPara(selectedDuenoId) }
+    var selectedCuentaId by rememberSaveable(selectedDuenoId, editingGastoFijo?.id) {
         val preferred = editingGastoFijo?.cuentaSugeridaId
             ?.takeIf { prefId -> enabledOwnerCuentas.any { it.cuenta.id == prefId } }
         mutableStateOf(preferred ?: enabledOwnerCuentas.firstOrNull()?.cuenta?.id ?: 0L)
     }
+    LaunchedEffect(selectedDuenoId, enabledOwnerCuentas) {
+        if (enabledOwnerCuentas.isNotEmpty() && enabledOwnerCuentas.none { it.cuenta.id == selectedCuentaId }) {
+            selectedCuentaId = enabledOwnerCuentas.first().cuenta.id
+        }
+    }
     val gastoCats = categorias.filter { it.tipo == "GASTO" || it.tipo == "AMBOS" }.ifEmpty { categorias }
-    var selectedCatId by remember(editingGastoFijo?.id) {
+    var selectedCatId by rememberSaveable(editingGastoFijo?.id) {
         val preferred = editingGastoFijo?.categoriaId
             ?.takeIf { prefId -> gastoCats.any { it.id == prefId } }
         mutableStateOf(preferred ?: gastoCats.firstOrNull()?.id ?: 0L)
+    }
+    LaunchedEffect(gastoCats) {
+        if (selectedCatId == 0L && gastoCats.isNotEmpty()) {
+            selectedCatId = gastoCats.first().id
+        }
     }
 
     var showDestinoMenu by remember { mutableStateOf(false) }
     var showCuentaMenu by remember { mutableStateOf(false) }
     var showCatMenu by remember { mutableStateOf(false) }
-    var showInlineNewCategory by remember { mutableStateOf(false) }
+    var showInlineNewCategory by rememberSaveable(editingGastoFijo?.id) { mutableStateOf(false) }
 
     val monto = amountValue.text.toDoubleOrNull() ?: 0.0
     val canCreate = enabledCuentas.isNotEmpty() && duenos.isNotEmpty() && presupuestos.isNotEmpty() && categorias.isNotEmpty()
@@ -1030,7 +1057,7 @@ fun NewFixedExpenseSheet(
                         }
                         DropdownMenu(expanded = showCuentaMenu, onDismissRequest = { showCuentaMenu = false }, modifier = Modifier.background(ContainerHigh)) {
                             ownerCuentas.forEach { c ->
-                                val isEnabled = c.cuenta.habilitada
+                                val isEnabled = c.isHabilitadaPara(selectedDuenoId)
                                 DropdownMenuItem(
                                     text = {
                                         Text(

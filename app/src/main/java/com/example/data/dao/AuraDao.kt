@@ -155,16 +155,6 @@ interface AuraDao {
     @Query("SELECT * FROM movimientos WHERE usuarioId = :usuarioId ORDER BY fechaOperacion DESC, id DESC")
     fun getAllMovimientos(usuarioId: Long = 1): Flow<List<MovimientoEntity>>
 
-    @Query("SELECT * FROM movimientos WHERE usuarioId = :usuarioId AND mesContable = :mes ORDER BY fechaOperacion DESC, id DESC")
-    fun getMovimientosPorMes(mes: String, usuarioId: Long = 1): Flow<List<MovimientoEntity>>
-
-    @Query("""
-        SELECT * FROM movimientos 
-        WHERE (cuentaOrigenId = :cuentaId OR cuentaDestinoId = :cuentaId)
-        ORDER BY fechaOperacion DESC, id DESC
-    """)
-    fun getMovimientosPorCuenta(cuentaId: Long): Flow<List<MovimientoEntity>>
-
     @Query("SELECT COUNT(*) FROM movimientos WHERE duenoOrigenId = :duenoId OR duenoDestinoId = :duenoId")
     suspend fun countMovimientosForDueno(duenoId: Long): Int
 

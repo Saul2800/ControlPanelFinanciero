@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -98,8 +99,8 @@ import com.example.ui.viewmodel.AuraViewModel
 @Composable
 fun AuraMainApp(viewModel: AuraViewModel) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Inicio, 1 = Dueños, 2 = Gráficas, 3 = Ajustes
-    var scrollOwnersToBudgets by remember { mutableStateOf(false) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0 = Inicio, 1 = Dueños, 2 = Gráficas, 3 = Ajustes
+    var scrollOwnersToBudgets by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(uiState.toastMessage) {
@@ -225,13 +226,26 @@ fun AuraMainApp(viewModel: AuraViewModel) {
             ) {
                 when (uiState.activeSheet) {
                     ActiveSheet.VISIBLE_ACCOUNTS -> {
+                        val targetDuenoId = uiState.selectedDuenoIdForVisibleAccounts
+                        val targetDuenoNombre = uiState.duenos.find { it.dueno.id == targetDuenoId }?.dueno?.nombre
+                        val ownerCuentas = if (targetDuenoId != null) {
+                            uiState.cuentas.filter { c ->
+                                c.desglosePorDueno.containsKey(targetDuenoId) ||
+                                    c.cuenta.duenoPrincipalId == targetDuenoId ||
+                                    (c.desglosePorDueno.isEmpty() && c.cuenta.duenoPrincipalId == null)
+                            }
+                        } else {
+                            uiState.cuentas
+                        }
                         VisibleAccountsSheet(
-                            cuentas = uiState.cuentas,
+                            cuentas = ownerCuentas,
+                            duenoId = targetDuenoId,
+                            duenoNombre = targetDuenoNombre,
                             paridadUsdMxn = uiState.syncConfig?.paridadUsdMxn ?: 20.45,
                             baseCurrency = uiState.syncConfig?.divisaBase ?: "MXN",
                             onDismiss = { viewModel.closeSheet() },
                             onApply = { selection ->
-                                viewModel.updateCuentasVisibility(selection)
+                                viewModel.updateCuentasVisibility(selection, duenoId = targetDuenoId)
                             }
                         )
                     }

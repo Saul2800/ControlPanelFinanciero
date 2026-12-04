@@ -1,11 +1,14 @@
 package com.example.ui.components
 
+import android.view.WindowManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,14 +63,18 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -76,10 +84,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.example.data.model.CuentaResumen
 import com.example.data.model.DuenoResumen
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.belongsToOwner
+import com.example.data.model.isHabilitadaPara
 import com.example.ui.theme.BaseSurfaceDark
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
@@ -101,9 +112,9 @@ fun NewOwnerDialog(
     onDismiss: () -> Unit,
     onSubmit: (nombre: String, esFondoAhorro: Boolean, colorHex: String) -> Unit
 ) {
-    var nombre by remember { mutableStateOf("") }
-    var esFondoAhorro by remember { mutableStateOf(false) }
-    val selectedColor by remember { mutableStateOf("#73CC33") }
+    var nombre by rememberSaveable { mutableStateOf("") }
+    var esFondoAhorro by rememberSaveable { mutableStateOf(false) }
+    val selectedColor by rememberSaveable { mutableStateOf("#73CC33") }
 
     Column(
         modifier = Modifier
@@ -111,6 +122,8 @@ fun NewOwnerDialog(
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             .background(BaseSurfaceDark)
             .navigationBarsPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp)
             .testTag("new_owner_dialog")
     ) {
@@ -138,7 +151,7 @@ fun NewOwnerDialog(
             value = nombre,
             onValueChange = { nombre = it },
             label = { Text("Nombre del Dueño *", color = TextSecondary) },
-            placeholder = { Text("Ej. Carlos, Familiar, Negocio...", color = TextMuted) },
+            placeholder = { Text("Ej. Personal, Familia, Negocio...", color = TextMuted) },
             leadingIcon = { Icon(Icons.Default.AccountCircle, contentDescription = null, tint = SecondarySky) },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
@@ -246,35 +259,35 @@ fun NewAccountDialog(
     ) -> Unit,
     onSubmitShared: ((nombre: String, tipo: String, moneda: String, aportes: List<Pair<Long, Double>>, duenoPrincipalId: Long?) -> Unit)? = null
 ) {
-    var nombre by remember { mutableStateOf("") }
-    var tipo by remember { mutableStateOf("BANCO") }
-    var moneda by remember { mutableStateOf("MXN") }
-    var saldoStr by remember { mutableStateOf("") }
+    var nombre by rememberSaveable { mutableStateOf("") }
+    var tipo by rememberSaveable { mutableStateOf("BANCO") }
+    var moneda by rememberSaveable { mutableStateOf("MXN") }
+    var saldoStr by rememberSaveable { mutableStateOf("") }
     val defaultDuenoId = initialDuenoId?.takeIf { id -> duenos.any { it.dueno.id == id } }
         ?: duenos.firstOrNull()?.dueno?.id
         ?: 0L
-    var selectedDuenoId by remember(defaultDuenoId) { mutableStateOf(defaultDuenoId) }
+    var selectedDuenoId by rememberSaveable(defaultDuenoId) { mutableStateOf(defaultDuenoId) }
     var showDuenoMenu by remember { mutableStateOf(false) }
 
     val defaultCreditorDuenoId = remember(duenos, cuentas, presupuestos, selectedDuenoId) {
         duenos.firstOrNull { d ->
             d.dueno.id != selectedDuenoId &&
-                cuentas.any { it.cuenta.habilitada && it.belongsToOwner(d.dueno.id) } &&
+                cuentas.any { it.isHabilitadaPara(d.dueno.id) && it.belongsToOwner(d.dueno.id) } &&
                 presupuestos.any { it.destino.duenoId == d.dueno.id }
         }?.dueno?.id
             ?: duenos.firstOrNull { d ->
-                cuentas.any { it.cuenta.habilitada && it.belongsToOwner(d.dueno.id) } &&
+                cuentas.any { it.isHabilitadaPara(d.dueno.id) && it.belongsToOwner(d.dueno.id) } &&
                     presupuestos.any { it.destino.duenoId == d.dueno.id }
             }?.dueno?.id
             ?: selectedDuenoId
     }
-    var creditorDuenoId by remember(defaultCreditorDuenoId) { mutableStateOf(defaultCreditorDuenoId) }
+    var creditorDuenoId by rememberSaveable(defaultCreditorDuenoId) { mutableStateOf(defaultCreditorDuenoId) }
     var showCreditorDuenoMenu by remember { mutableStateOf(false) }
     var showCreditorCuentaMenu by remember { mutableStateOf(false) }
     var showCreditorApartadoMenu by remember { mutableStateOf(false) }
 
     val canShare = duenos.size >= 2 && onSubmitShared != null
-    var isSharedMode by remember { mutableStateOf(false) }
+    var isSharedMode by rememberSaveable { mutableStateOf(false) }
     var selectedSharedOwners by remember(defaultDuenoId, duenos.size) {
         val initialSet = buildSet {
             if (defaultDuenoId != 0L) add(defaultDuenoId)
@@ -290,6 +303,7 @@ fun NewAccountDialog(
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             .background(BaseSurfaceDark)
             .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp)
             .testTag("new_account_dialog")
@@ -503,7 +517,7 @@ fun NewAccountDialog(
 
             val creditorOwnerObj = duenos.find { it.dueno.id == creditorDuenoId } ?: duenos.firstOrNull()
             val effectiveCreditorOwnerId = creditorOwnerObj?.dueno?.id ?: 0L
-            val creditorAccounts = cuentas.filter { it.cuenta.habilitada && it.belongsToOwner(effectiveCreditorOwnerId) }
+            val creditorAccounts = cuentas.filter { it.isHabilitadaPara(effectiveCreditorOwnerId) && it.belongsToOwner(effectiveCreditorOwnerId) }
             val creditorApartados = presupuestos.filter { it.destino.duenoId == effectiveCreditorOwnerId }
 
             var selectedCreditorCuentaId by remember(effectiveCreditorOwnerId, creditorAccounts) {
@@ -983,19 +997,19 @@ fun NewBudgetDialog(
         montoTotalEsperadoBase: Double
     ) -> Unit
 ) {
-    var nombre by remember { mutableStateOf("") }
-    var selectedIcon by remember { mutableStateOf("shopping_cart") }
+    var nombre by rememberSaveable { mutableStateOf("") }
+    var selectedIcon by rememberSaveable { mutableStateOf("shopping_cart") }
     val defaultDuenoId = initialDuenoId?.takeIf { id -> duenos.any { it.dueno.id == id } }
         ?: duenos.firstOrNull()?.dueno?.id
         ?: 0L
-    var selectedDuenoId by remember(defaultDuenoId) { mutableStateOf(defaultDuenoId) }
+    var selectedDuenoId by rememberSaveable(defaultDuenoId) { mutableStateOf(defaultDuenoId) }
     val ownerAccountsWithFunds = remember(cuentas, selectedDuenoId) {
         cuentas.filter {
             (it.desglosePorDueno[selectedDuenoId] ?: 0.0) > 0.0 && it.saldoFisico > 0.0
         }
     }
-    val enabledOwnerAccountsWithFunds = remember(ownerAccountsWithFunds) {
-        ownerAccountsWithFunds.filter { it.cuenta.habilitada }
+    val enabledOwnerAccountsWithFunds = remember(ownerAccountsWithFunds, selectedDuenoId) {
+        ownerAccountsWithFunds.filter { it.isHabilitadaPara(selectedDuenoId) }
     }
 
     var selectedCuentaIds by remember(selectedDuenoId) {
@@ -1006,7 +1020,7 @@ fun NewBudgetDialog(
     var accountAmounts by remember(selectedDuenoId) {
         mutableStateOf<Map<Long, String>>(emptyMap())
     }
-    var totalStr by remember { mutableStateOf("") }
+    var totalStr by rememberSaveable { mutableStateOf("") }
     var showDuenoMenu by remember { mutableStateOf(false) }
 
     val effectiveRate = if (paridadUsdMxn > 0.0) paridadUsdMxn else 20.45
@@ -1039,6 +1053,7 @@ fun NewBudgetDialog(
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             .background(BaseSurfaceDark)
             .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp)
             .testTag("new_budget_dialog")
@@ -1309,7 +1324,7 @@ fun NewBudgetDialog(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             ownerAccountsWithFunds.forEach { item ->
                 val cId = item.cuenta.id
-                val isEnabled = item.cuenta.habilitada
+                val isEnabled = item.isHabilitadaPara(selectedDuenoId)
                 val isChecked = isEnabled && cId in effectiveSelectedIds
                 val disp = item.desglosePorDueno[selectedDuenoId] ?: 0.0
                 val dispBase = toBase(disp, item.cuenta.moneda)
@@ -1588,24 +1603,38 @@ fun NewCategoryDialog(
     onDismiss: () -> Unit,
     onSubmit: (nombre: String, tipo: String, icono: String) -> Unit
 ) {
-    val dismissKeyboard = rememberDismissKeyboard()
-    var nombre by remember { mutableStateOf("") }
-    var tipo by remember(initialTipo) { mutableStateOf(initialTipo) }
-    var selectedIcon by remember(initialTipo) {
+    var nombre by rememberSaveable { mutableStateOf("") }
+    var tipo by rememberSaveable(initialTipo) { mutableStateOf(initialTipo) }
+    var selectedIcon by rememberSaveable(initialTipo) {
         mutableStateOf(if (initialTipo == "INGRESO") "work" else "shopping_cart")
     }
+    NewCategoryDialogContent(
+        nombre = nombre,
+        onNombreChange = { nombre = it },
+        tipo = tipo,
+        onTipoChange = { tipo = it },
+        selectedIcon = selectedIcon,
+        onSelectedIconChange = { selectedIcon = it },
+        onDismiss = onDismiss,
+        onSubmit = onSubmit
+    )
+}
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-            .background(BaseSurfaceDark)
-            .navigationBarsPadding()
-            .imePadding()
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp)
-            .testTag("new_category_dialog")
-    ) {
+@Composable
+private fun NewCategoryDialogContent(
+    nombre: String,
+    onNombreChange: (String) -> Unit,
+    tipo: String,
+    onTipoChange: (String) -> Unit,
+    selectedIcon: String,
+    onSelectedIconChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onSubmit: (nombre: String, tipo: String, icono: String) -> Unit
+) {
+    val dismissKeyboard = rememberDismissKeyboard()
+
+    @Composable
+    fun HeaderSection() {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1622,9 +1651,10 @@ fun NewCategoryDialog(
                 Icon(Icons.Default.Close, contentDescription = "Cerrar", tint = TextSecondary)
             }
         }
+    }
 
-        Spacer(modifier = Modifier.height(14.dp))
-
+    @Composable
+    fun FormFieldsSection() {
         // Tipo
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("GASTO" to "Gasto", "INGRESO" to "Ingreso", "AMBOS" to "Ambos").forEach { (key, label) ->
@@ -1636,7 +1666,7 @@ fun NewCategoryDialog(
                         .background(if (isSel) PrimaryLime else CardCerulean)
                         .clickable {
                             dismissKeyboard()
-                            tipo = key
+                            onTipoChange(key)
                         }
                         .padding(vertical = 10.dp)
                         .testTag("new_category_type_$key"),
@@ -1651,7 +1681,7 @@ fun NewCategoryDialog(
 
         OutlinedTextField(
             value = nombre,
-            onValueChange = { nombre = it },
+            onValueChange = onNombreChange,
             label = { Text("Nombre de la Categoría *", color = TextSecondary) },
             placeholder = { Text("Ej. Veterinaria, Gimnasio, Libros...", color = TextMuted) },
             modifier = Modifier
@@ -1675,12 +1705,13 @@ fun NewCategoryDialog(
 
         AuraIconPicker(
             selectedIcon = selectedIcon,
-            onSelectIcon = { selectedIcon = it },
+            onSelectIcon = onSelectedIconChange,
             title = "ÍCONO TÁCTIL"
         )
+    }
 
-        Spacer(modifier = Modifier.height(20.dp))
-
+    @Composable
+    fun SubmitButton() {
         Button(
             onClick = {
                 if (nombre.isNotBlank()) {
@@ -1702,6 +1733,47 @@ fun NewCategoryDialog(
             Text("Guardar Categoría", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
     }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            .background(BaseSurfaceDark)
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 20.dp, vertical = 16.dp)
+            .testTag("new_category_dialog")
+    ) {
+        if (maxHeight >= 260.dp) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HeaderSection()
+                Spacer(modifier = Modifier.height(12.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    FormFieldsSection()
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                SubmitButton()
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                HeaderSection()
+                Spacer(modifier = Modifier.height(12.dp))
+                FormFieldsSection()
+                Spacer(modifier = Modifier.height(16.dp))
+                SubmitButton()
+            }
+        }
+    }
 }
 
 @Composable
@@ -1712,34 +1784,61 @@ fun InlineNewCategoryOverlay(
     onCreateCategory: (nombre: String, tipo: String, icono: String) -> Unit
 ) {
     if (!visible) return
+    var nombre by rememberSaveable { mutableStateOf("") }
+    var tipo by rememberSaveable(initialTipo) { mutableStateOf(initialTipo) }
+    var selectedIcon by rememberSaveable(initialTipo) {
+        mutableStateOf(if (initialTipo == "INGRESO") "work" else "shopping_cart")
+    }
+    val dismissKeyboard = rememberDismissKeyboard()
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            dismissKeyboard()
+            onDismiss()
+        },
         properties = DialogProperties(
-            usePlatformDefaultWidth = false
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
         )
     ) {
+        val dialogWindow = (LocalView.current.parent as? DialogWindowProvider)?.window
+        SideEffect {
+            dialogWindow?.let { win ->
+                WindowCompat.setDecorFitsSystemWindows(win, false)
+                @Suppress("DEPRECATION")
+                win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.55f))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
+                .statusBarsPadding(),
             contentAlignment = Alignment.BottomCenter
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .matchParentSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {}
+                        onClick = {
+                            dismissKeyboard()
+                            onDismiss()
+                        }
                     )
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(Unit) { detectTapGestures { } }
             ) {
-                NewCategoryDialog(
-                    initialTipo = initialTipo,
+                NewCategoryDialogContent(
+                    nombre = nombre,
+                    onNombreChange = { nombre = it },
+                    tipo = tipo,
+                    onTipoChange = { tipo = it },
+                    selectedIcon = selectedIcon,
+                    onSelectedIconChange = { selectedIcon = it },
                     onDismiss = onDismiss,
                     onSubmit = onCreateCategory
                 )

@@ -22,7 +22,11 @@ import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.Saldo4D
 import com.example.data.model.SyncConfigEntity
+import com.example.data.model.isHabilitadaPara
+import com.example.data.model.isVisiblePara
 import com.example.data.network.CloudflareSyncService
+import com.example.data.preferences.OwnerAccountPrefsSnapshot
+import com.example.data.preferences.OwnerAccountPrefsStore
 import com.example.data.repository.AuraRepository
 import com.example.data.repository.BackupAuditResult
 import com.example.data.repository.DeleteResolutionMode
@@ -119,6 +123,7 @@ data class AuraUiState(
     val selectedPresupuestoId: Long? = null,
     val selectedDuenoIdForEdit: Long? = null,
     val selectedDuenoFilterId: Long? = null,
+    val selectedDuenoIdForVisibleAccounts: Long? = null,
     val selectedMovimientoForEdit: MovimientoEntity? = null,
     val selectedGastoFijoForEdit: GastoFijoEntity? = null,
     val pendingMovementAction: PendingMovementAction? = null,
@@ -129,8 +134,9 @@ data class AuraUiState(
 class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefs = application.getSharedPreferences("aurafinance_prefs", Context.MODE_PRIVATE)
+    private val ownerAccountPrefs = OwnerAccountPrefsStore(prefs)
     private val db = AppDatabase.getDatabase(application)
-    val repository = AuraRepository(db.auraDao())
+    val repository = AuraRepository(db.auraDao(), ownerAccountPrefs)
     private val syncService = CloudflareSyncService()
 
     private val mesFlow = MutableStateFlow(getCurrentSystemMonth())
@@ -144,11 +150,25 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val alreadySeeded = prefs.getBoolean("seeded_once", false)
-            repository.ensureInitialized(seedDemoOnEmpty = !alreadySeeded)
-            if (!alreadySeeded) {
-                prefs.edit().putBoolean("seeded_once", true).apply()
+            val demoPurged = prefs.getBoolean("demo_data_purged_v2", false)
+            if (!demoPurged) {
+                val wasSeeded = prefs.getBoolean("seeded_once", false)
+                val purged = repository.purgeDemoDataIfPresent(forceIfSeeded = wasSeeded)
+                if (purged) {
+                    _uiState.update {
+                        it.copy(
+                            selectedDuenoFilterId = null,
+                            selectedCuentaId = null,
+                            selectedPresupuestoId = null,
+                            syncStatusMessage = null,
+                            syncConnected = null,
+                            activeSheet = ActiveSheet.NONE
+                        )
+                    }
+                }
+                prefs.edit().putBoolean("demo_data_purged_v2", true).remove("seeded_once").apply()
             }
+            repository.ensureInitialized()
         }
 
         viewModelScope.launch {
@@ -176,10 +196,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 catalogFlow,
                 ledgerFlow,
                 repository.syncConfig,
-                repository.auditLogs
-            ) { cat, ledger, config, auditLogs ->
-                FullSnapshot(cat, ledger, config, auditLogs)
-            }.collect { (cat, ledger, config, auditLogs) ->
+                repository.auditLogs,
+                ownerAccountPrefs.flow
+            ) { cat, ledger, config, auditLogs, prefsSnapshot ->
+                FullSnapshot(cat, ledger, config, auditLogs, prefsSnapshot)
+            }.collect { (cat, ledger, config, auditLogs, prefsSnapshot) ->
                 val paridad = config?.paridadUsdMxn ?: 20.45
                 val baseCurrency = config?.divisaBase ?: "MXN"
                 val monthComps = ledger.allCompromisos.filter { it.mesContable == ledger.mes }
@@ -196,7 +217,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 }.filter { it <= ledger.mes && it !in closedSet }.minOrNull()
 
                 val saldos4D = repository.calculateSaldos4D(ledger.movimientos)
-                val cuentasRes = repository.calculateCuentasResumen(cat.cuentas, saldos4D, monthComps)
+                val cuentasRes = repository.calculateCuentasResumen(
+                    cuentas = cat.cuentas,
+                    saldos4D = saldos4D,
+                    compromisos = monthComps,
+                    duenos = cat.duenos,
+                    prefsSnapshot = prefsSnapshot
+                )
                 val presupuestosRes = repository.calculatePresupuestosResumen(
                     cat.destinos,
                     cat.duenos,
@@ -205,7 +232,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     ledger.movimientos,
                     ledger.mes,
                     paridadUsdMxn = paridad,
-                    baseCurrency = baseCurrency
+                    baseCurrency = baseCurrency,
+                    prefsSnapshot = prefsSnapshot
                 )
                 val duenosRes = repository.calculateDuenosResumen(
                     cat.duenos,
@@ -216,7 +244,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     presupuestosRes,
                     ledger.mes,
                     paridadUsdMxn = paridad,
-                    baseCurrency = baseCurrency
+                    baseCurrency = baseCurrency,
+                    prefsSnapshot = prefsSnapshot
                 )
                 val cuentasEntityMap = cat.cuentas.associateBy { it.id }
                 val deudasCruzadas = repository.calculateDeudasCruzadasDetalle(
@@ -237,10 +266,13 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
 
-                val sumadas = cuentasRes.filter { it.cuenta.visibleEnDashboard && it.cuenta.habilitada }
-                val saldoSumadas = sumadas.sumOf { c ->
-                    repository.convertToBase(c.saldoFisico, c.cuenta.moneda, baseCurrency, paridad)
-                }
+                val saldoSumadas = repository.calculatePatrimonioGlobal(
+                    cuentas = cat.cuentas,
+                    saldos4D = saldos4D,
+                    paridadUsdMxn = paridad,
+                    baseCurrency = baseCurrency,
+                    prefsSnapshot = prefsSnapshot
+                )
                 val patrimonioGlobal = saldoSumadas
 
                 _uiState.update { current ->
@@ -252,6 +284,7 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         regularOwners.firstOrNull()?.dueno?.id ?: duenosRes.firstOrNull()?.dueno?.id
                     }
+                    val activeFilterOwner = duenosRes.find { it.dueno.id == validFilterId } ?: duenosRes.firstOrNull()
 
                     current.copy(
                         mesContable = ledger.mes,
@@ -271,10 +304,11 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                         saldos4D = saldos4D,
                         deudaCruzada = deuda,
                         deudasCruzadas = deudasCruzadas,
-                        patrimonioGlobal = kotlin.math.round(patrimonioGlobal * 100.0) / 100.0,
-                        saldoCuentasSumadas = kotlin.math.round(saldoSumadas * 100.0) / 100.0,
-                        cuentasActivasSumadasCount = sumadas.size,
-                        cuentasTotalCount = cuentasRes.size,
+                        patrimonioGlobal = patrimonioGlobal,
+                        saldoCuentasSumadas = saldoSumadas,
+                        cuentasActivasSumadasCount = activeFilterOwner?.cuentasActivasSumadasCount
+                            ?: cuentasRes.count { it.isVisiblePara(validFilterId) && it.isHabilitadaPara(validFilterId) },
+                        cuentasTotalCount = activeFilterOwner?.cuentasCount ?: cuentasRes.size,
                         syncConfig = config,
                         selectedDuenoFilterId = validFilterId
                     )
@@ -295,7 +329,8 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         val cat: CatalogSnapshot,
         val ledger: LedgerSnapshot,
         val config: SyncConfigEntity?,
-        val auditLogs: List<AuditLogEntity>
+        val auditLogs: List<AuditLogEntity>,
+        val prefsSnapshot: OwnerAccountPrefsSnapshot
     )
 
     private data class LedgerSnapshot(
@@ -317,7 +352,15 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
                 activeSheet = sheet,
                 selectedCuentaId = cuentaId ?: it.selectedCuentaId,
                 selectedPresupuestoId = presupuestoId ?: it.selectedPresupuestoId,
-                selectedDuenoIdForEdit = duenoId ?: it.selectedDuenoIdForEdit
+                selectedDuenoIdForEdit = duenoId ?: it.selectedDuenoIdForEdit,
+                selectedDuenoIdForVisibleAccounts = if (sheet == ActiveSheet.VISIBLE_ACCOUNTS) {
+                    duenoId
+                        ?: it.selectedDuenoFilterId
+                        ?: it.duenos.firstOrNull { d -> !d.dueno.esFondoAhorro }?.dueno?.id
+                        ?: it.duenos.firstOrNull()?.dueno?.id
+                } else {
+                    it.selectedDuenoIdForVisibleAccounts
+                }
             )
         }
     }
@@ -385,23 +428,31 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(ocultarSaldos = hidden) }
     }
 
-    fun toggleCuentaVisibility(cuentaId: Long, visible: Boolean) {
+    fun toggleCuentaVisibility(cuentaId: Long, visible: Boolean, duenoId: Long? = null) {
         viewModelScope.launch {
-            repository.updateCuentaVisibility(cuentaId, visible)
+            repository.updateCuentaVisibility(cuentaId, visible, duenoId)
         }
     }
 
-    fun toggleCuentaHabilitada(cuentaId: Long, habilitada: Boolean) {
+    fun toggleCuentaHabilitada(cuentaId: Long, habilitada: Boolean, duenoId: Long? = null) {
         viewModelScope.launch {
-            repository.updateCuentaHabilitada(cuentaId, habilitada)
-            showToast(if (habilitada) "Cuenta habilitada" else "Cuenta desactivada")
+            repository.updateCuentaHabilitada(cuentaId, habilitada, duenoId)
+            val duenoNombre = duenoId?.let { id ->
+                _uiState.value.duenos.find { it.dueno.id == id }?.dueno?.nombre
+            }
+            val msg = if (duenoNombre != null) {
+                if (habilitada) "Cuenta habilitada para $duenoNombre" else "Cuenta desactivada para $duenoNombre"
+            } else {
+                if (habilitada) "Cuenta habilitada" else "Cuenta desactivada"
+            }
+            showToast(msg)
             triggerAutoSyncIfEnabled()
         }
     }
 
-    fun updateCuentasVisibility(visibilityMap: Map<Long, Boolean>) {
+    fun updateCuentasVisibility(visibilityMap: Map<Long, Boolean>, duenoId: Long? = null) {
         viewModelScope.launch {
-            repository.updateCuentasVisibility(visibilityMap)
+            repository.updateCuentasVisibility(visibilityMap, duenoId)
             closeSheet()
             showToast("Cuentas visibles actualizadas")
             triggerAutoSyncIfEnabled()
@@ -828,44 +879,6 @@ class AuraViewModel(application: Application) : AndroidViewModel(application) {
             }.onFailure { err ->
                 showToast(err.message ?: "No se pudo cerrar el mes")
             }
-        }
-    }
-
-    fun resetDatabase() {
-        viewModelScope.launch {
-            prefs.edit().putBoolean("seeded_once", true).apply()
-            repository.resetDatabase()
-            _uiState.update {
-                it.copy(
-                    selectedDuenoFilterId = null,
-                    selectedCuentaId = null,
-                    selectedPresupuestoId = null,
-                    syncStatusMessage = null,
-                    syncConnected = null,
-                    activeSheet = ActiveSheet.NONE
-                )
-            }
-            showToast("Base de datos reiniciada a cero")
-        }
-    }
-
-    fun reloadDemoData() {
-        viewModelScope.launch {
-            prefs.edit().putBoolean("seeded_once", true).apply()
-            repository.reloadDemoData()
-            val targetMes = minOf("2026-11", getCurrentSystemMonth())
-            mesFlow.value = targetMes
-            _uiState.update {
-                it.copy(
-                    mesContable = targetMes,
-                    selectedDuenoFilterId = 1L,
-                    selectedCuentaId = null,
-                    selectedPresupuestoId = null,
-                    syncStatusMessage = null,
-                    syncConnected = null
-                )
-            }
-            showToast("Datos de prueba recargados")
         }
     }
 

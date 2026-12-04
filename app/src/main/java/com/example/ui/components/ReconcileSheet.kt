@@ -42,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,7 @@ import com.example.data.model.DuenoResumen
 import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.belongsToOwner
+import com.example.data.model.isHabilitadaPara
 import com.example.ui.theme.BaseSurfaceDark
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
@@ -93,16 +95,37 @@ fun ReconcileSheet(
     ) -> Unit,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
-    val enabledCuentas = cuentas.filter { it.cuenta.habilitada }
-    var selectedCuentaId by remember { mutableStateOf(enabledCuentas.firstOrNull()?.cuenta?.id ?: 0L) }
+    val enabledCuentas = cuentas.filter { c ->
+        val owners = duenos.filter { c.belongsToOwner(it.dueno.id) }
+        if (owners.isEmpty()) c.cuenta.habilitada else owners.any { c.isHabilitadaPara(it.dueno.id) }
+    }
+    var selectedCuentaId by rememberSaveable { mutableStateOf(enabledCuentas.firstOrNull()?.cuenta?.id ?: 0L) }
+    LaunchedEffect(enabledCuentas) {
+        if (enabledCuentas.isNotEmpty() && enabledCuentas.none { it.cuenta.id == selectedCuentaId }) {
+            selectedCuentaId = enabledCuentas.first().cuenta.id
+        }
+    }
     val cuenta = enabledCuentas.find { it.cuenta.id == selectedCuentaId } ?: enabledCuentas.firstOrNull()
     val cuentaDuenos = duenos.filter { d -> cuenta?.belongsToOwner(d.dueno.id) == true }.ifEmpty { duenos }
-    var selectedDuenoId by remember(selectedCuentaId, cuentaDuenos) {
-        mutableStateOf(cuentaDuenos.firstOrNull()?.dueno?.id ?: 0L)
+    val enabledCuentaDuenos = cuentaDuenos.filter { d -> cuenta?.isHabilitadaPara(d.dueno.id) != false }
+    var selectedDuenoId by rememberSaveable(selectedCuentaId) {
+        mutableStateOf(enabledCuentaDuenos.firstOrNull()?.dueno?.id ?: cuentaDuenos.firstOrNull()?.dueno?.id ?: 0L)
+    }
+    LaunchedEffect(selectedCuentaId, cuentaDuenos, enabledCuentaDuenos) {
+        if (enabledCuentaDuenos.isNotEmpty() && enabledCuentaDuenos.none { it.dueno.id == selectedDuenoId }) {
+            selectedDuenoId = enabledCuentaDuenos.first().dueno.id
+        } else if (cuentaDuenos.isNotEmpty() && cuentaDuenos.none { it.dueno.id == selectedDuenoId }) {
+            selectedDuenoId = cuentaDuenos.first().dueno.id
+        }
     }
     val duenoPresupuestos = presupuestos.filter { it.destino.duenoId == selectedDuenoId }
-    var selectedDestinoId by remember(selectedDuenoId, duenoPresupuestos) {
+    var selectedDestinoId by rememberSaveable(selectedDuenoId) {
         mutableStateOf(duenoPresupuestos.firstOrNull()?.destino?.id ?: 0L)
+    }
+    LaunchedEffect(selectedDuenoId, duenoPresupuestos) {
+        if (duenoPresupuestos.isNotEmpty() && duenoPresupuestos.none { it.destino.id == selectedDestinoId }) {
+            selectedDestinoId = duenoPresupuestos.first().destino.id
+        }
     }
     val selectedDestinoObj = duenoPresupuestos.find { it.destino.id == selectedDestinoId } ?: duenoPresupuestos.firstOrNull()
     val saldoTeorico = cuenta?.saldoFisico ?: 0.0
@@ -111,12 +134,12 @@ fun ReconcileSheet(
     val initialTeoricoStr = remember(selectedCuentaId, saldoTeorico) {
         String.format(Locale.US, "%.2f", saldoTeorico)
     }
-    var realCashValue by remember(selectedCuentaId, initialTeoricoStr) {
+    var realCashValue by rememberSaveable(selectedCuentaId, initialTeoricoStr, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue(text = initialTeoricoStr, selection = TextRange(0, initialTeoricoStr.length)))
     }
-    var nota by remember { mutableStateOf("") }
+    var nota by rememberSaveable { mutableStateOf("") }
 
-    var selectedDate by remember(mesContable, periodos) {
+    var selectedDate by rememberSaveable(mesContable) {
         mutableStateOf(defaultOpenDateForMes(mesContable, periodos))
     }
     var showCuentaMenu by remember { mutableStateOf(false) }
@@ -228,7 +251,7 @@ fun ReconcileSheet(
                     modifier = Modifier.background(ContainerHigh)
                 ) {
                     cuentas.forEach { c ->
-                        val isEnabled = c.cuenta.habilitada
+                        val isEnabled = enabledCuentas.any { it.cuenta.id == c.cuenta.id }
                         DropdownMenuItem(
                             enabled = isEnabled,
                             text = {
@@ -396,8 +419,15 @@ fun ReconcileSheet(
                         modifier = Modifier.background(ContainerHigh)
                     ) {
                         cuentaDuenos.forEach { d ->
+                            val isOwnerEnabled = cuenta?.isHabilitadaPara(d.dueno.id) != false
                             DropdownMenuItem(
-                                text = { Text(d.dueno.nombre, color = TextPrimary) },
+                                enabled = isOwnerEnabled,
+                                text = {
+                                    Text(
+                                        if (isOwnerEnabled) d.dueno.nombre else "${d.dueno.nombre} • Desactivada",
+                                        color = if (isOwnerEnabled) TextPrimary else TextMuted
+                                    )
+                                },
                                 onClick = {
                                     selectedDuenoId = d.dueno.id
                                     showDuenoMenu = false
@@ -526,7 +556,7 @@ fun ReconcileSheet(
                     selectedDate
                 )
             },
-            enabled = cuenta != null && cuenta.cuenta.habilitada && realCashValue.text.isNotBlank() && selectedDestinoObj != null,
+            enabled = cuenta != null && cuenta.isHabilitadaPara(selectedDuenoId) && realCashValue.text.isNotBlank() && selectedDestinoObj != null,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)

@@ -47,6 +47,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,6 +66,7 @@ import com.example.data.model.DuenoResumen
 import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.belongsToOwner
+import com.example.data.model.isHabilitadaPara
 import com.example.ui.theme.BaseSurfaceDark
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
@@ -103,28 +105,51 @@ fun RegisterExpenseSheet(
     onCreateCategory: ((nombre: String, tipo: String, icono: String, onCreated: (Long) -> Unit) -> Unit)? = null,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
-    var amountValue by remember { mutableStateOf(TextFieldValue("")) }
-    var concepto by remember { mutableStateOf("") }
-    var nota by remember { mutableStateOf("") }
+    var amountValue by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    var concepto by rememberSaveable { mutableStateOf("") }
+    var nota by rememberSaveable { mutableStateOf("") }
 
-    val enabledCuentas = cuentas.filter { it.cuenta.habilitada }
-    var selectedDuenoId by remember { mutableStateOf(duenos.firstOrNull()?.dueno?.id ?: 0L) }
+    val enabledCuentas = cuentas.filter { c ->
+        val owners = duenos.filter { c.belongsToOwner(it.dueno.id) }
+        if (owners.isEmpty()) c.cuenta.habilitada else owners.any { c.isHabilitadaPara(it.dueno.id) }
+    }
+    var selectedDuenoId by rememberSaveable { mutableStateOf(duenos.firstOrNull()?.dueno?.id ?: 0L) }
+    LaunchedEffect(duenos) {
+        if (duenos.isNotEmpty() && duenos.none { it.dueno.id == selectedDuenoId }) {
+            selectedDuenoId = duenos.first().dueno.id
+        }
+    }
     val ownerCuentas = cuentas.filter { it.belongsToOwner(selectedDuenoId) }
-    val enabledOwnerCuentas = ownerCuentas.filter { it.cuenta.habilitada }
-    var selectedCuentaId by remember(selectedDuenoId, enabledOwnerCuentas) {
+    val enabledOwnerCuentas = ownerCuentas.filter { it.isHabilitadaPara(selectedDuenoId) }
+    var selectedCuentaId by rememberSaveable(selectedDuenoId) {
         mutableStateOf(enabledOwnerCuentas.firstOrNull()?.cuenta?.id ?: 0L)
     }
+    LaunchedEffect(selectedDuenoId, enabledOwnerCuentas) {
+        if (enabledOwnerCuentas.isNotEmpty() && enabledOwnerCuentas.none { it.cuenta.id == selectedCuentaId }) {
+            selectedCuentaId = enabledOwnerCuentas.first().cuenta.id
+        }
+    }
     val duenoPresupuestos = presupuestos.filter { it.destino.duenoId == selectedDuenoId }
-    var selectedDestinoId by remember(selectedDuenoId, duenoPresupuestos) {
+    var selectedDestinoId by rememberSaveable(selectedDuenoId) {
         mutableStateOf(duenoPresupuestos.firstOrNull()?.destino?.id ?: 0L)
     }
+    LaunchedEffect(selectedDuenoId, duenoPresupuestos) {
+        if (duenoPresupuestos.isNotEmpty() && duenoPresupuestos.none { it.destino.id == selectedDestinoId }) {
+            selectedDestinoId = duenoPresupuestos.first().destino.id
+        }
+    }
     val expenseCats = categorias.filter { it.tipo == "GASTO" || it.tipo == "AMBOS" }.ifEmpty { categorias }
-    var selectedCategoriaId by remember { mutableStateOf(expenseCats.firstOrNull()?.id ?: 0L) }
+    var selectedCategoriaId by rememberSaveable { mutableStateOf(expenseCats.firstOrNull()?.id ?: 0L) }
+    LaunchedEffect(expenseCats) {
+        if (selectedCategoriaId == 0L && expenseCats.isNotEmpty()) {
+            selectedCategoriaId = expenseCats.first().id
+        }
+    }
 
-    var selectedDate by remember(mesContable, periodos) {
+    var selectedDate by rememberSaveable(mesContable) {
         mutableStateOf(defaultOpenDateForMes(mesContable, periodos))
     }
-    var showInlineNewCategory by remember { mutableStateOf(false) }
+    var showInlineNewCategory by rememberSaveable { mutableStateOf(false) }
 
     var showCuentaMenu by remember { mutableStateOf(false) }
     var showDuenoMenu by remember { mutableStateOf(false) }
@@ -420,7 +445,7 @@ fun RegisterExpenseSheet(
                     modifier = Modifier.background(ContainerHigh)
                 ) {
                     ownerCuentas.forEach { c ->
-                        val isEnabled = c.cuenta.habilitada
+                        val isEnabled = c.isHabilitadaPara(selectedDuenoId)
                         DropdownMenuItem(
                             enabled = isEnabled,
                             text = {
@@ -633,7 +658,7 @@ fun RegisterExpenseSheet(
                     selectedDate
                 )
             },
-            enabled = amount > 0.0 && selectedCuentaRes != null && selectedCuentaRes.cuenta.habilitada && selectedDestinoRes != null,
+            enabled = amount > 0.0 && selectedCuentaRes != null && selectedCuentaRes.isHabilitadaPara(selectedDuenoId) && selectedDestinoRes != null,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(52.dp)

@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +67,7 @@ import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.Saldo4D
 import com.example.data.model.belongsToOwner
+import com.example.data.model.isHabilitadaPara
 import com.example.ui.theme.BaseSurfaceDark
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
@@ -149,39 +151,69 @@ fun MoveOrReassignSheet(
     onCreateCategory: ((nombre: String, tipo: String, icono: String, onCreated: (Long) -> Unit) -> Unit)? = null,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
-    var selectedTab by remember { mutableIntStateOf(initialTab.coerceIn(0, 2)) } // 0 = Cuentas, 1 = Presupuestos, 2 = Préstamo
-    LaunchedEffect(initialTab, initialLoanMode, selectedDebtPair) {
-        selectedTab = initialTab.coerceIn(0, 2)
-    }
+    var selectedTab by rememberSaveable(initialTab, initialLoanMode, selectedDebtPair?.first, selectedDebtPair?.second) {
+        mutableIntStateOf(initialTab.coerceIn(0, 2))
+    } // 0 = Cuentas, 1 = Presupuestos, 2 = Préstamo
 
-    var amountValue by remember { mutableStateOf(TextFieldValue("")) }
-    var concepto by remember { mutableStateOf("") }
-    var selectedDate by remember(mesContable, periodos) {
+    var amountValue by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    var concepto by rememberSaveable { mutableStateOf("") }
+    var selectedDate by rememberSaveable(mesContable) {
         mutableStateOf(defaultOpenDateForMes(mesContable, periodos))
     }
     var loanDirty by remember { mutableStateOf(false) }
 
-    val enabledCuentas = cuentas.filter { it.cuenta.habilitada }
-    var selectedDuenoId by remember { mutableStateOf(duenos.firstOrNull()?.dueno?.id ?: 0L) }
+    val enabledCuentas = cuentas.filter { c ->
+        val owners = duenos.filter { c.belongsToOwner(it.dueno.id) }
+        if (owners.isEmpty()) c.cuenta.habilitada else owners.any { c.isHabilitadaPara(it.dueno.id) }
+    }
+    var selectedDuenoId by rememberSaveable { mutableStateOf(duenos.firstOrNull()?.dueno?.id ?: 0L) }
+    LaunchedEffect(duenos) {
+        if (duenos.isNotEmpty() && duenos.none { it.dueno.id == selectedDuenoId }) {
+            selectedDuenoId = duenos.first().dueno.id
+        }
+    }
     val ownerCuentas = cuentas.filter { it.belongsToOwner(selectedDuenoId) }
-    val enabledOwnerCuentas = ownerCuentas.filter { it.cuenta.habilitada }
+    val enabledOwnerCuentas = ownerCuentas.filter { it.isHabilitadaPara(selectedDuenoId) }
 
-    var cuentaOrigenId by remember(selectedDuenoId, enabledOwnerCuentas) {
+    var cuentaOrigenId by rememberSaveable(selectedDuenoId) {
         mutableStateOf(enabledOwnerCuentas.firstOrNull()?.cuenta?.id ?: 0L)
     }
-    var cuentaDestinoId by remember(selectedDuenoId, enabledOwnerCuentas) {
+    var cuentaDestinoId by rememberSaveable(selectedDuenoId) {
         mutableStateOf(enabledOwnerCuentas.getOrNull(1)?.cuenta?.id ?: enabledOwnerCuentas.firstOrNull()?.cuenta?.id ?: 0L)
     }
-    var reassignCuentaId by remember(selectedDuenoId, enabledOwnerCuentas) {
+    var reassignCuentaId by rememberSaveable(selectedDuenoId) {
         mutableStateOf(enabledOwnerCuentas.firstOrNull()?.cuenta?.id ?: 0L)
+    }
+    LaunchedEffect(selectedDuenoId, enabledOwnerCuentas) {
+        if (enabledOwnerCuentas.isNotEmpty()) {
+            if (enabledOwnerCuentas.none { it.cuenta.id == cuentaOrigenId }) {
+                cuentaOrigenId = enabledOwnerCuentas.first().cuenta.id
+            }
+            if (enabledOwnerCuentas.none { it.cuenta.id == cuentaDestinoId }) {
+                cuentaDestinoId = enabledOwnerCuentas.getOrNull(1)?.cuenta?.id ?: enabledOwnerCuentas.first().cuenta.id
+            }
+            if (enabledOwnerCuentas.none { it.cuenta.id == reassignCuentaId }) {
+                reassignCuentaId = enabledOwnerCuentas.first().cuenta.id
+            }
+        }
     }
 
     val duenoPresupuestos = presupuestos.filter { it.destino.duenoId == selectedDuenoId }
-    var destinoOrigenId by remember(selectedDuenoId, duenoPresupuestos) {
+    var destinoOrigenId by rememberSaveable(selectedDuenoId) {
         mutableStateOf(duenoPresupuestos.firstOrNull()?.destino?.id ?: 0L)
     }
-    var destinoDestinoId by remember(selectedDuenoId, duenoPresupuestos) {
+    var destinoDestinoId by rememberSaveable(selectedDuenoId) {
         mutableStateOf(duenoPresupuestos.getOrNull(1)?.destino?.id ?: duenoPresupuestos.firstOrNull()?.destino?.id ?: 0L)
+    }
+    LaunchedEffect(selectedDuenoId, duenoPresupuestos) {
+        if (duenoPresupuestos.isNotEmpty()) {
+            if (duenoPresupuestos.none { it.destino.id == destinoOrigenId }) {
+                destinoOrigenId = duenoPresupuestos.first().destino.id
+            }
+            if (duenoPresupuestos.none { it.destino.id == destinoDestinoId }) {
+                destinoDestinoId = duenoPresupuestos.getOrNull(1)?.destino?.id ?: duenoPresupuestos.first().destino.id
+            }
+        }
     }
 
     var showMenuDueno by remember { mutableStateOf(false) }
@@ -630,7 +662,7 @@ fun MoveOrReassignSheet(
                             modifier = Modifier.background(ContainerHigh)
                         ) {
                             ownerCuentas.forEach { c ->
-                                val isEnabled = c.cuenta.habilitada
+                                val isEnabled = c.isHabilitadaPara(selectedDuenoId)
                                 DropdownMenuItem(
                                     enabled = isEnabled,
                                     text = {
@@ -698,7 +730,7 @@ fun MoveOrReassignSheet(
                             modifier = Modifier.background(ContainerHigh)
                         ) {
                             ownerCuentas.forEach { c ->
-                                val isEnabled = c.cuenta.habilitada
+                                val isEnabled = c.isHabilitadaPara(selectedDuenoId)
                                 DropdownMenuItem(
                                     enabled = isEnabled,
                                     text = {
@@ -784,7 +816,7 @@ fun MoveOrReassignSheet(
                             modifier = Modifier.background(ContainerHigh)
                         ) {
                             ownerCuentas.forEach { c ->
-                                val isEnabled = c.cuenta.habilitada
+                                val isEnabled = c.isHabilitadaPara(selectedDuenoId)
                                 DropdownMenuItem(
                                     enabled = isEnabled,
                                     text = {
@@ -908,11 +940,11 @@ fun MoveOrReassignSheet(
         Spacer(modifier = Modifier.height(10.dp))
 
         val isValidAction = amount > 0.0 && ownerHasRequiredSetup && if (selectedTab == 0) {
-            cOrig != null && cDest != null && cOrig.cuenta.habilitada && cDest.cuenta.habilitada &&
+            cOrig != null && cDest != null && cOrig.isHabilitadaPara(selectedDuenoId) && cDest.isHabilitadaPara(selectedDuenoId) &&
                 cOrig.cuenta.id != cDest.cuenta.id && duenoPresupuestos.isNotEmpty()
         } else {
             pOrig != null && pDest != null && pOrig.destino.id != pDest.destino.id &&
-                cReassign != null && cReassign.cuenta.habilitada
+                cReassign != null && cReassign.isHabilitadaPara(selectedDuenoId)
         }
 
         Button(

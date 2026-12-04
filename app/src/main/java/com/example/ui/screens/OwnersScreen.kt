@@ -70,6 +70,9 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.AuditLogEntity
 import com.example.data.model.CuentaResumen
 import com.example.data.model.MovimientoEntity
+import com.example.data.model.belongsToOwner
+import com.example.data.model.isHabilitadaPara
+import com.example.data.model.isVisiblePara
 import com.example.data.repository.DeleteResolutionMode
 import com.example.ui.components.DeleteEntityTarget
 import com.example.ui.components.DeleteResolutionDialog
@@ -116,9 +119,12 @@ fun OwnersScreen(
     if (inspectingCuentaId != null) {
         val cuenta = uiState.cuentas.find { it.cuenta.id == inspectingCuentaId }
         if (cuenta != null) {
+            val inspectingOwnerId = uiState.selectedDuenoFilterId?.takeIf { cuenta.belongsToOwner(it) }
+                ?: cuenta.cuenta.duenoPrincipalId
             AccountDetailView(
                 cuenta = cuenta,
                 uiState = uiState,
+                contextDuenoId = inspectingOwnerId,
                 onBack = { inspectingCuentaId = null },
                 onEdit = { viewModel.openSheet(ActiveSheet.EDITAR_CUENTA, cuentaId = cuenta.cuenta.id) },
                 onDelete = { viewModel.deleteCuenta(cuenta.cuenta.id) },
@@ -141,8 +147,8 @@ fun OwnersScreen(
                     viewModel.openSheet(ActiveSheet.NUEVO_DUENO)
                 },
                 onTogglePrivacy = { viewModel.toggleOcultarSaldos() },
-                onToggleHabilitada = { habilitada ->
-                    viewModel.toggleCuentaHabilitada(cuenta.cuenta.id, habilitada)
+                onToggleHabilitada = { duenoId, habilitada ->
+                    viewModel.toggleCuentaHabilitada(cuenta.cuenta.id, habilitada, duenoId)
                 },
                 onRefresh = { viewModel.pullToRefresh() },
                 onCancelMovement = { id -> viewModel.cancelarMovimiento(id) },
@@ -318,12 +324,17 @@ fun OwnersScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(InnerDarkContainer)
-                                .clickable { viewModel.openSheet(ActiveSheet.VISIBLE_ACCOUNTS) }
+                                .clickable {
+                                    viewModel.openSheet(
+                                        ActiveSheet.VISIBLE_ACCOUNTS,
+                                        duenoId = currentDueno.dueno.id
+                                    )
+                                }
                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                                 .testTag("owners_visible_accounts_pill")
                         ) {
                             Text(
-                                "${uiState.cuentasActivasSumadasCount}/${uiState.cuentasTotalCount} cuentas",
+                                "${currentDueno.cuentasActivasSumadasCount}/${currentDueno.cuentasCount} cuentas",
                                 color = SecondarySky,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
@@ -567,8 +578,8 @@ fun OwnersScreen(
                                         c.saldoFisico
                                     }
 
-                                    val isEnabled = c.cuenta.habilitada
-                                    val isVisible = c.cuenta.visibleEnDashboard
+                                    val isEnabled = c.isHabilitadaPara(currentDueno.dueno.id)
+                                    val isVisible = c.isVisiblePara(currentDueno.dueno.id)
                                     val cardBg = when {
                                         !isEnabled -> CardDisabledSlateBlue
                                         !isVisible -> CardHiddenBlueGray
@@ -646,8 +657,12 @@ fun OwnersScreen(
                                                     if (isShared) {
                                                         Spacer(modifier = Modifier.height(2.dp))
                                                         Text(
-                                                            "Total cuenta: ${maskedCurrency(c.saldoFisico)} ${c.cuenta.moneda}",
-                                                            color = TextSecondary,
+                                                            if (isEnabled) {
+                                                                "Total cuenta: ${maskedCurrency(c.saldoFisico)} ${c.cuenta.moneda}"
+                                                            } else {
+                                                                "Total cuenta: ${maskedCurrency(c.saldoFisico)} ${c.cuenta.moneda} • Tu parte desactivada"
+                                                            },
+                                                            color = if (isEnabled) TextSecondary else TextMuted,
                                                             fontSize = 11.sp
                                                         )
                                                     } else if (!isEnabled) {
@@ -680,7 +695,7 @@ fun OwnersScreen(
 
             Spacer(modifier = Modifier.height(20.dp))
 
-            // Apartados de Carlos (Presupuestos del Dueño)
+            // Apartados del Dueño (Presupuestos)
             val canCreateBudget = uiState.cuentas.isNotEmpty() && ownerAccounts.isNotEmpty()
             Row(
                 modifier = Modifier
@@ -1257,6 +1272,7 @@ private fun AuditLogDetailDialog(
 fun AccountDetailView(
     cuenta: CuentaResumen,
     uiState: AuraUiState,
+    contextDuenoId: Long? = null,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
@@ -1271,7 +1287,7 @@ fun AccountDetailView(
     ) -> Unit = { _, _, _, _, _, _ -> },
     onCreateNewOwner: () -> Unit = {},
     onTogglePrivacy: () -> Unit = {},
-    onToggleHabilitada: (Boolean) -> Unit = {},
+    onToggleHabilitada: (Long?, Boolean) -> Unit = { _, _ -> },
     onRefresh: () -> Unit = {},
     onCancelMovement: (Long) -> Unit = {},
     onEditMovement: (MovimientoEntity) -> Unit = {}
@@ -1405,9 +1421,15 @@ fun AccountDetailView(
                 )
             }
 
-            // Hero Card de Cuenta (con interruptor de disponibilidad)
-            val isEnabledAccount = cuenta.cuenta.habilitada
-            val isVisibleAccount = cuenta.cuenta.visibleEnDashboard
+            // Hero Card de Cuenta (con interruptor de disponibilidad por dueño)
+            val activeOwnerId = contextDuenoId?.takeIf { cuenta.belongsToOwner(it) }
+                ?: cuenta.cuenta.duenoPrincipalId
+                ?: ownerEntries.firstOrNull()?.key
+            val activeOwnerName = activeOwnerId?.let { id ->
+                uiState.duenos.find { it.dueno.id == id }?.dueno?.nombre
+            }
+            val isEnabledAccount = cuenta.isHabilitadaPara(activeOwnerId)
+            val isVisibleAccount = cuenta.isVisiblePara(activeOwnerId)
             val heroBg = when {
                 !isEnabledAccount -> CardDisabledSlateBlue
                 !isVisibleAccount -> CardHiddenBlueGray
@@ -1467,15 +1489,24 @@ fun AccountDetailView(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                if (isEnabledAccount) "Activa" else "Desactivada",
-                                color = if (isEnabledAccount) PrimaryLime else TextMuted,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold
-                            )
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    if (isEnabledAccount) "Activa" else "Desactivada",
+                                    color = if (isEnabledAccount) PrimaryLime else TextMuted,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                if (isSharedAccount && activeOwnerName != null) {
+                                    Text(
+                                        activeOwnerName,
+                                        color = TextSecondary,
+                                        fontSize = 9.sp
+                                    )
+                                }
+                            }
                             Switch(
                                 checked = isEnabledAccount,
-                                onCheckedChange = { onToggleHabilitada(it) },
+                                onCheckedChange = { onToggleHabilitada(activeOwnerId, it) },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = OnPrimaryDark,
                                     checkedTrackColor = PrimaryLime,
@@ -1596,14 +1627,15 @@ fun AccountDetailView(
                 val isPrincipal = cuenta.cuenta.duenoPrincipalId == entry.key
                 val pct = if (totalPositivo > 0) ((entry.value / totalPositivo) * 100).toInt() else 0
                 val color = ownerPalette.getOrElse(idx) { SecondarySky }
+                val isParticipantEnabled = cuenta.isHabilitadaPara(entry.key)
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
                         .clip(RoundedCornerShape(12.dp))
-                        .background(CardCerulean)
-                        .border(1.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                        .background(if (isParticipantEnabled) CardCerulean else CardDisabledSlateBlue)
+                        .border(1.dp, Color.White.copy(alpha = if (isParticipantEnabled) 0.08f else 0.04f), RoundedCornerShape(12.dp))
                         .padding(12.dp)
                 ) {
                     Row(
@@ -1611,16 +1643,30 @@ fun AccountDetailView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(color))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(if (isParticipantEnabled) color else TextMuted))
                             Spacer(modifier = Modifier.width(8.dp))
                             Column {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(dueno?.dueno?.nombre ?: "Dueño #${entry.key}", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        dueno?.dueno?.nombre ?: "Dueño #${entry.key}",
+                                        color = if (isParticipantEnabled) TextPrimary else TextMuted,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                     if (isPrincipal) {
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Box(modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(ContainerHigh).padding(horizontal = 4.dp, vertical = 1.dp)) {
                                             Text("Titular", color = SecondarySky, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (!isParticipantEnabled) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Box(modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(ContainerHigh).padding(horizontal = 4.dp, vertical = 1.dp)) {
+                                            Text("Desactivada", color = TextMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }
@@ -1629,7 +1675,30 @@ fun AccountDetailView(
                                 }
                             }
                         }
-                        TabularMoneyText(amount = entry.value, color = TextPrimary, fontSize = 14, fontWeight = FontWeight.Bold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TabularMoneyText(
+                                amount = entry.value,
+                                color = if (isParticipantEnabled) TextPrimary else TextMuted,
+                                fontSize = 14,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (isSharedAccount) {
+                                Switch(
+                                    checked = isParticipantEnabled,
+                                    onCheckedChange = { onToggleHabilitada(entry.key, it) },
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = OnPrimaryDark,
+                                        checkedTrackColor = PrimaryLime,
+                                        uncheckedThumbColor = TextMuted,
+                                        uncheckedTrackColor = ContainerHigh
+                                    ),
+                                    modifier = Modifier.testTag("participant_enable_switch_${entry.key}")
+                                )
+                            }
+                        }
                     }
                 }
             }

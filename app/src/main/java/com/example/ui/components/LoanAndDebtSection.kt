@@ -52,6 +52,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,6 +76,7 @@ import com.example.data.model.PeriodoContableEntity
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.Saldo4D
 import com.example.data.model.belongsToOwner
+import com.example.data.model.isHabilitadaPara
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
 import com.example.ui.theme.DebtAlertContainer
@@ -159,7 +162,7 @@ fun LoanAndDebtSection(
             return@Column
         }
 
-        var loanMode by remember(initialLoanMode, deudasCruzadas.size) {
+        var loanMode by rememberSaveable(initialLoanMode, selectedDebtPair?.first, selectedDebtPair?.second) {
             mutableIntStateOf(
                 if (initialLoanMode == 1 && deudasCruzadas.isNotEmpty()) 1 else initialLoanMode.coerceIn(0, 1)
             )
@@ -295,7 +298,7 @@ private fun pickBestSlotForOwner(
     presupuestos: List<PresupuestoResumen>,
     saldos4D: List<Saldo4D>
 ): Pair<Long, Long>? {
-    val ownerAccounts = cuentas.filter { it.cuenta.habilitada && it.belongsToOwner(duenoId) }
+    val ownerAccounts = cuentas.filter { it.isHabilitadaPara(duenoId) && it.belongsToOwner(duenoId) }
     val ownerBudgets = presupuestos.filter { it.destino.duenoId == duenoId }
     if (ownerAccounts.isEmpty() || ownerBudgets.isEmpty()) return null
     val positiveSlot = saldos4D
@@ -341,7 +344,10 @@ private fun BorrowMoneyContent(
     modifier: Modifier = Modifier,
     onDirtyChange: (Boolean) -> Unit = {}
 ) {
-    val enabledCuentas = cuentas.filter { it.cuenta.habilitada }
+    val enabledCuentas = cuentas.filter { c ->
+        val owners = regularDuenos.filter { c.belongsToOwner(it.dueno.id) }
+        if (owners.isEmpty()) c.cuenta.habilitada else owners.any { c.isHabilitadaPara(it.dueno.id) }
+    }
     Column(modifier = modifier.fillMaxWidth()) {
         if (enabledCuentas.isEmpty()) {
             LaunchedEffect(Unit) { onDirtyChange(false) }
@@ -355,22 +361,22 @@ private fun BorrowMoneyContent(
             return@Column
         }
 
-        var amountValue by remember { mutableStateOf(TextFieldValue("")) }
-        var nota by remember { mutableStateOf("") }
-        var gastoDirecto by remember { mutableStateOf(false) }
-        var selectedDate by remember(mesContable, periodos) {
+        var amountValue by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+        var nota by rememberSaveable { mutableStateOf("") }
+        var gastoDirecto by rememberSaveable { mutableStateOf(false) }
+        var selectedDate by rememberSaveable(mesContable) {
             mutableStateOf(defaultOpenDateForMes(mesContable, periodos))
         }
-        var showInlineNewCategory by remember { mutableStateOf(false) }
+        var showInlineNewCategory by rememberSaveable { mutableStateOf(false) }
 
     val defaultAcreedor = remember(regularDuenos, enabledCuentas, presupuestos) {
         regularDuenos.firstOrNull { d ->
-            enabledCuentas.any { it.belongsToOwner(d.dueno.id) } &&
+            enabledCuentas.any { it.belongsToOwner(d.dueno.id) && it.isHabilitadaPara(d.dueno.id) } &&
                 presupuestos.any { it.destino.duenoId == d.dueno.id }
         }?.dueno?.id ?: regularDuenos.getOrNull(1)?.dueno?.id ?: regularDuenos.first().dueno.id
     }
-    var acreedorId by remember { mutableStateOf(defaultAcreedor) }
-    var deudorId by remember {
+    var acreedorId by rememberSaveable { mutableStateOf(defaultAcreedor) }
+    var deudorId by rememberSaveable {
         mutableStateOf(
             regularDuenos.firstOrNull { it.dueno.id != acreedorId }?.dueno?.id ?: regularDuenos.first().dueno.id
         )
@@ -386,15 +392,23 @@ private fun BorrowMoneyContent(
     val acreedorSlotInit = remember(acreedorId, saldos4D, enabledCuentas, presupuestos) {
         pickBestSlotForOwner(acreedorId, enabledCuentas, presupuestos, saldos4D)
     }
-    var cuentaAcreedorId by remember(acreedorId, acreedorSlotInit) {
+    var cuentaAcreedorId by rememberSaveable(acreedorId) {
         mutableStateOf(acreedorSlotInit?.first ?: 0L)
     }
-    var destinoAcreedorId by remember(acreedorId, acreedorSlotInit) {
+    var destinoAcreedorId by rememberSaveable(acreedorId) {
         mutableStateOf(acreedorSlotInit?.second ?: 0L)
+    }
+    LaunchedEffect(acreedorId, acreedorSlotInit) {
+        if (cuentaAcreedorId == 0L && acreedorSlotInit != null) {
+            cuentaAcreedorId = acreedorSlotInit.first
+        }
+        if (destinoAcreedorId == 0L && acreedorSlotInit != null) {
+            destinoAcreedorId = acreedorSlotInit.second
+        }
     }
 
     val deudorSlotInit = remember(deudorId, acreedorId, cuentaAcreedorId, saldos4D, enabledCuentas, presupuestos) {
-        val ownerAccounts = enabledCuentas.filter { it.belongsToOwner(deudorId) }
+        val ownerAccounts = enabledCuentas.filter { it.belongsToOwner(deudorId) && it.isHabilitadaPara(deudorId) }
         val ownerBudgets = presupuestos.filter { it.destino.duenoId == deudorId }
         if (acreedorId == deudorId && ownerAccounts.size >= 2 && ownerBudgets.isNotEmpty()) {
             val diffAccounts = ownerAccounts.filter { it.cuenta.id != cuentaAcreedorId }
@@ -405,17 +419,30 @@ private fun BorrowMoneyContent(
             pickBestSlotForOwner(deudorId, enabledCuentas, presupuestos, saldos4D)
         }
     }
-    var cuentaDeudorId by remember(deudorId, acreedorId, deudorSlotInit) {
+    var cuentaDeudorId by rememberSaveable(deudorId, acreedorId) {
         mutableStateOf(deudorSlotInit?.first ?: 0L)
     }
-    var destinoDeudorId by remember(deudorId, acreedorId, deudorSlotInit) {
+    var destinoDeudorId by rememberSaveable(deudorId, acreedorId) {
         mutableStateOf(deudorSlotInit?.second ?: 0L)
+    }
+    LaunchedEffect(deudorId, acreedorId, deudorSlotInit) {
+        if (cuentaDeudorId == 0L && deudorSlotInit != null) {
+            cuentaDeudorId = deudorSlotInit.first
+        }
+        if (destinoDeudorId == 0L && deudorSlotInit != null) {
+            destinoDeudorId = deudorSlotInit.second
+        }
     }
 
     val expenseCats = remember(categorias) {
         categorias.filter { it.tipo == "GASTO" || it.tipo == "AMBOS" }.ifEmpty { categorias }
     }
-    var selectedCatId by remember(expenseCats) { mutableStateOf(expenseCats.firstOrNull()?.id ?: 0L) }
+    var selectedCatId by rememberSaveable { mutableStateOf(expenseCats.firstOrNull()?.id ?: 0L) }
+    LaunchedEffect(expenseCats) {
+        if (selectedCatId == 0L && expenseCats.isNotEmpty()) {
+            selectedCatId = expenseCats.first().id
+        }
+    }
 
     var showMenuAcreedor by remember { mutableStateOf(false) }
     var showMenuDeudor by remember { mutableStateOf(false) }
@@ -426,11 +453,11 @@ private fun BorrowMoneyContent(
     var showMenuCat by remember { mutableStateOf(false) }
 
     val acreedorCuentas = cuentas.filter { it.belongsToOwner(acreedorId) }
-    val enabledAcreedorCuentas = acreedorCuentas.filter { it.cuenta.habilitada }
+    val enabledAcreedorCuentas = acreedorCuentas.filter { it.isHabilitadaPara(acreedorId) }
     val acreedorPresupuestos = presupuestos.filter { it.destino.duenoId == acreedorId }
 
     val deudorCuentas = cuentas.filter { it.belongsToOwner(deudorId) }
-    val enabledDeudorCuentas = deudorCuentas.filter { it.cuenta.habilitada }
+    val enabledDeudorCuentas = deudorCuentas.filter { it.isHabilitadaPara(deudorId) }
     val deudorPresupuestos = presupuestos.filter { it.destino.duenoId == deudorId }
 
     val cOrig = enabledAcreedorCuentas.find { it.cuenta.id == cuentaAcreedorId } ?: enabledAcreedorCuentas.firstOrNull()
@@ -694,7 +721,7 @@ private fun BorrowMoneyContent(
             DropdownMenu(expanded = showMenuCuentaOrig, onDismissRequest = { showMenuCuentaOrig = false }, modifier = Modifier.background(ContainerHigh)) {
                 acreedorCuentas.forEach { c ->
                     val slotBal = if (pOrig != null) slotBalance(saldos4D, c.cuenta.id, acreedorId, pOrig.destino.id) else 0.0
-                    val isEnabled = c.cuenta.habilitada
+                    val isEnabled = c.isHabilitadaPara(acreedorId)
                     DropdownMenuItem(
                         enabled = isEnabled,
                         text = {
@@ -788,13 +815,14 @@ private fun BorrowMoneyContent(
                 DropdownMenu(expanded = showMenuCuentaDest, onDismissRequest = { showMenuCuentaDest = false }, modifier = Modifier.background(ContainerHigh)) {
                     deudorCuentas.forEach { c ->
                         val isSameAccount = isSameOwner && c.cuenta.id == cOrig?.cuenta?.id
-                        val isEnabled = c.cuenta.habilitada && !isSameAccount
+                        val isCuentaHabilitada = c.isHabilitadaPara(deudorId)
+                        val isEnabled = isCuentaHabilitada && !isSameAccount
                         DropdownMenuItem(
                             enabled = isEnabled,
                             text = {
                                 Text(
                                     when {
-                                        !c.cuenta.habilitada -> "${c.cuenta.nombre} (${c.cuenta.moneda}) • Desactivada"
+                                        !isCuentaHabilitada -> "${c.cuenta.nombre} (${c.cuenta.moneda}) • Desactivada"
                                         isSameAccount -> "${c.cuenta.nombre} (${c.cuenta.moneda}) • Cuenta origen"
                                         c.saldoFisico < 0.0 -> "${c.cuenta.nombre} (${maskedCurrency(c.saldoFisico)} ${c.cuenta.moneda})"
                                         else -> "${c.cuenta.nombre} (${c.cuenta.moneda})"
@@ -1089,7 +1117,13 @@ private fun RepayOrManageDebtContent(
             return@Column
         }
 
-        var activePair by remember(deudasCruzadas, selectedDebtPair) {
+        val pairSaver = remember {
+            listSaver<Pair<Long, Long>, Long>(
+                save = { listOf(it.first, it.second) },
+                restore = { it[0] to it[1] }
+            )
+        }
+        var activePair by rememberSaveable(selectedDebtPair?.first, selectedDebtPair?.second, stateSaver = pairSaver) {
             val initial = selectedDebtPair?.let { pair ->
                 deudasCruzadas.find { it.duenoDeudorId == pair.first && it.duenoAcreedorId == pair.second }
             } ?: deudasCruzadas.first()
@@ -1101,20 +1135,26 @@ private fun RepayOrManageDebtContent(
         } ?: deudasCruzadas.first()
 
         val isSelfDebt = activeDebt.duenoDeudorId == activeDebt.duenoAcreedorId
-        val enabledCuentas = cuentas.filter { it.cuenta.habilitada }
+        val enabledCuentas = cuentas.filter {
+            it.isHabilitadaPara(activeDebt.duenoDeudorId) || it.isHabilitadaPara(activeDebt.duenoAcreedorId)
+        }
         val deudorCuentas = cuentas.filter { it.belongsToOwner(activeDebt.duenoDeudorId) }
-        val enabledDeudorCuentas = deudorCuentas.filter { it.cuenta.habilitada }
+        val enabledDeudorCuentas = deudorCuentas.filter { it.isHabilitadaPara(activeDebt.duenoDeudorId) }
         val deudorBudgets = presupuestos.filter { it.destino.duenoId == activeDebt.duenoDeudorId }
 
         val acreedorCuentas = cuentas.filter { it.belongsToOwner(activeDebt.duenoAcreedorId) }
-        val enabledAcreedorCuentas = acreedorCuentas.filter { it.cuenta.habilitada }
+        val enabledAcreedorCuentas = acreedorCuentas.filter { it.isHabilitadaPara(activeDebt.duenoAcreedorId) }
         val acreedorBudgets = presupuestos.filter { it.destino.duenoId == activeDebt.duenoAcreedorId }
 
         val deudorSlotInit = remember(activeDebt.duenoDeudorId, saldos4D, enabledCuentas, presupuestos) {
             pickBestSlotForOwner(activeDebt.duenoDeudorId, enabledCuentas, presupuestos, saldos4D)
         }
-        var cuentaOrigenId by remember(activeDebt.duenoDeudorId, deudorSlotInit) { mutableStateOf(deudorSlotInit?.first ?: 0L) }
-        var destinoOrigenId by remember(activeDebt.duenoDeudorId, deudorSlotInit) { mutableStateOf(deudorSlotInit?.second ?: 0L) }
+        var cuentaOrigenId by rememberSaveable(activeDebt.duenoDeudorId) { mutableStateOf(deudorSlotInit?.first ?: 0L) }
+        var destinoOrigenId by rememberSaveable(activeDebt.duenoDeudorId) { mutableStateOf(deudorSlotInit?.second ?: 0L) }
+        LaunchedEffect(activeDebt.duenoDeudorId, deudorSlotInit) {
+            if (cuentaOrigenId == 0L && deudorSlotInit != null) cuentaOrigenId = deudorSlotInit.first
+            if (destinoOrigenId == 0L && deudorSlotInit != null) destinoOrigenId = deudorSlotInit.second
+        }
 
         val acreedorSlotInit = remember(
             activeDebt.duenoDeudorId,
@@ -1155,8 +1195,12 @@ private fun RepayOrManageDebtContent(
                 }
             }
         }
-        var cuentaDestinoId by remember(activeDebt.duenoAcreedorId, acreedorSlotInit) { mutableStateOf(acreedorSlotInit?.first ?: 0L) }
-        var destinoDestinoId by remember(activeDebt.duenoAcreedorId, acreedorSlotInit) { mutableStateOf(acreedorSlotInit?.second ?: 0L) }
+        var cuentaDestinoId by rememberSaveable(activeDebt.duenoAcreedorId) { mutableStateOf(acreedorSlotInit?.first ?: 0L) }
+        var destinoDestinoId by rememberSaveable(activeDebt.duenoAcreedorId) { mutableStateOf(acreedorSlotInit?.second ?: 0L) }
+        LaunchedEffect(activeDebt.duenoAcreedorId, acreedorSlotInit) {
+            if (cuentaDestinoId == 0L && acreedorSlotInit != null) cuentaDestinoId = acreedorSlotInit.first
+            if (destinoDestinoId == 0L && acreedorSlotInit != null) destinoDestinoId = acreedorSlotInit.second
+        }
 
         val cOrig = enabledDeudorCuentas.find { it.cuenta.id == cuentaOrigenId } ?: enabledDeudorCuentas.firstOrNull()
         val candidateDestCuentas = if (isSelfDebt && cOrig != null) {
@@ -1188,15 +1232,15 @@ private fun RepayOrManageDebtContent(
             val s = pendingInOriginCurrency()
             if (s % 1.0 == 0.0) s.toLong().toString() else String.format(Locale.US, "%.2f", s)
         }
-        var amountValue by remember(activeDebt.duenoDeudorId, activeDebt.duenoAcreedorId, suggestedStr) {
+        var amountValue by rememberSaveable(activeDebt.duenoDeudorId, activeDebt.duenoAcreedorId, suggestedStr, stateSaver = TextFieldValue.Saver) {
             mutableStateOf(TextFieldValue(suggestedStr, TextRange(0, suggestedStr.length)))
         }
 
-        var nota by remember { mutableStateOf("") }
-        var selectedDate by remember(mesContable, periodos) {
+        var nota by rememberSaveable { mutableStateOf("") }
+        var selectedDate by rememberSaveable(mesContable) {
             mutableStateOf(defaultOpenDateForMes(mesContable, periodos))
         }
-        var showHistory by remember { mutableStateOf(false) }
+        var showHistory by rememberSaveable { mutableStateOf(false) }
         var showCondonarConfirm by remember { mutableStateOf(false) }
 
         var showMenuCuentaOrig by remember { mutableStateOf(false) }
@@ -1467,7 +1511,7 @@ private fun RepayOrManageDebtContent(
             DropdownMenu(expanded = showMenuCuentaOrig, onDismissRequest = { showMenuCuentaOrig = false }, modifier = Modifier.background(ContainerHigh)) {
                 deudorCuentas.forEach { c ->
                     val slotBal = if (pOrig != null) slotBalance(saldos4D, c.cuenta.id, activeDebt.duenoDeudorId, pOrig.destino.id) else 0.0
-                    val isEnabled = c.cuenta.habilitada
+                    val isEnabled = c.isHabilitadaPara(activeDebt.duenoDeudorId)
                     DropdownMenuItem(
                         enabled = isEnabled,
                         text = {
@@ -1569,13 +1613,14 @@ private fun RepayOrManageDebtContent(
             DropdownMenu(expanded = showMenuCuentaDest, onDismissRequest = { showMenuCuentaDest = false }, modifier = Modifier.background(ContainerHigh)) {
                 acreedorCuentas.forEach { c ->
                     val isSameAcc = isSelfDebt && c.cuenta.id == cOrig?.cuenta?.id
-                    val isEnabled = c.cuenta.habilitada && !isSameAcc
+                    val isCuentaHabilitada = c.isHabilitadaPara(activeDebt.duenoAcreedorId)
+                    val isEnabled = isCuentaHabilitada && !isSameAcc
                     DropdownMenuItem(
                         enabled = isEnabled,
                         text = {
                             Text(
                                 when {
-                                    !c.cuenta.habilitada -> "${c.cuenta.nombre} (${c.cuenta.moneda}) • Desactivada"
+                                    !isCuentaHabilitada -> "${c.cuenta.nombre} (${c.cuenta.moneda}) • Desactivada"
                                     isSameAcc -> "${c.cuenta.nombre} (${c.cuenta.moneda}) • Cuenta origen"
                                     c.saldoFisico < 0.0 -> "${c.cuenta.nombre} (${maskedCurrency(c.saldoFisico)} ${c.cuenta.moneda})"
                                     else -> "${c.cuenta.nombre} (${c.cuenta.moneda})"

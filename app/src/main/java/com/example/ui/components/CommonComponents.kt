@@ -92,6 +92,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -255,11 +256,6 @@ fun getSelectableMonths(
         movimientos.forEach { if (it.mesContable.matches(monthRegex)) add(it.mesContable) }
     }
     return existing.filter { it <= currentMonth }.sortedDescending()
-}
-
-fun getAvailableMonths(centerMes: String): List<String> {
-    val current = getCurrentSystemMonth()
-    return (-3..0).map { shiftMesContable(centerMes, it) }.filter { it <= current }
 }
 
 fun getTodayDateStr(): String {
@@ -567,7 +563,7 @@ fun AuraIconPicker(
     title: String = "ÍCONO TÁCTIL"
 ) {
     val dismissKeyboard = rememberDismissKeyboard()
-    var showAll by remember { mutableStateOf(false) }
+    var showAll by rememberSaveable { mutableStateOf(false) }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(

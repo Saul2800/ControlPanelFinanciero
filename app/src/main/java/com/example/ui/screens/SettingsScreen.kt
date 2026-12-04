@@ -38,7 +38,6 @@ import androidx.compose.material.icons.filled.FactCheck
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -128,8 +127,6 @@ fun SettingsScreen(
     var showCloseMonthStep2 by remember { mutableStateOf(false) }
     var pendingCloseTargetMes by remember(uiState.mesContable) { mutableStateOf(uiState.mesContable) }
     var confirmedIrreversible by remember { mutableStateOf(false) }
-    var showResetConfirmDialog by remember { mutableStateOf(false) }
-    var showReloadDemoConfirmDialog by remember { mutableStateOf(false) }
     var showSqlDialog by remember { mutableStateOf(false) }
 
     val currentPeriodo = uiState.periodos.find { it.mesContable == uiState.mesContable }
@@ -599,32 +596,6 @@ fun SettingsScreen(
                     }
                     Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(16.dp))
                 }
-
-                // Recargar / Reiniciar DB con confirmación
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = { showReloadDemoConfirmDialog = true },
-                        modifier = Modifier.weight(1f).height(44.dp).testTag("reload_demo_btn"),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SecondarySky)
-                    ) {
-                        Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Recargar Demo", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-
-                    OutlinedButton(
-                        onClick = { showResetConfirmDialog = true },
-                        modifier = Modifier.weight(1f).height(44.dp).testTag("reset_db_btn"),
-                        shape = RoundedCornerShape(10.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8080))
-                    ) {
-                        Text("Reiniciar a Cero", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
             }
         }
 
@@ -1061,58 +1032,6 @@ fun SettingsScreen(
                         color = if (audit.isValid) PrimaryLime else SecondarySky,
                         fontWeight = FontWeight.Bold
                     )
-                }
-            }
-        )
-    }
-
-    if (showResetConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showResetConfirmDialog = false },
-            containerColor = BaseSurfaceDark,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
-            title = { Text("¿Reiniciar aplicación a cero?", fontWeight = FontWeight.Bold) },
-            text = {
-                Text("Se borrarán todos los dueños, cuentas, apartados, categorías, gastos fijos y movimientos de este dispositivo. La app quedará completamente vacía.")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.resetDatabase()
-                    showResetConfirmDialog = false
-                }) {
-                    Text("Sí, reiniciar a cero", color = DebtAlertRed, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showResetConfirmDialog = false }) {
-                    Text("Cancelar", color = TextSecondary)
-                }
-            }
-        )
-    }
-
-    if (showReloadDemoConfirmDialog) {
-        AlertDialog(
-            onDismissRequest = { showReloadDemoConfirmDialog = false },
-            containerColor = BaseSurfaceDark,
-            titleContentColor = TextPrimary,
-            textContentColor = TextSecondary,
-            title = { Text("¿Recargar datos de ejemplo?", fontWeight = FontWeight.Bold) },
-            text = {
-                Text("Se restaurarán los datos iniciales de ejemplo (Carlos, Familiar, cuentas, apartados y gastos fijos).")
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.reloadDemoData()
-                    showReloadDemoConfirmDialog = false
-                }) {
-                    Text("Recargar Demo", color = SecondarySky, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showReloadDemoConfirmDialog = false }) {
-                    Text("Cancelar", color = TextSecondary)
                 }
             }
         )

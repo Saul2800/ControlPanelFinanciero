@@ -44,6 +44,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CuentaResumen
+import com.example.data.model.isHabilitadaPara
+import com.example.data.model.isVisiblePara
+import com.example.data.model.saldoPara
 import com.example.ui.theme.BaseSurfaceDark
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
@@ -57,14 +60,18 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun VisibleAccountsSheet(
     cuentas: List<CuentaResumen>,
+    duenoId: Long? = null,
+    duenoNombre: String? = null,
     paridadUsdMxn: Double,
     baseCurrency: String = "MXN",
     onDismiss: () -> Unit,
     onApply: (Map<Long, Boolean>) -> Unit
 ) {
-    val selectionMap = remember(cuentas) {
+    val selectionMap = remember(cuentas, duenoId) {
         mutableStateMapOf<Long, Boolean>().apply {
-            cuentas.forEach { put(it.cuenta.id, it.cuenta.habilitada && it.cuenta.visibleEnDashboard) }
+            cuentas.forEach {
+                put(it.cuenta.id, it.isHabilitadaPara(duenoId) && it.isVisiblePara(duenoId))
+            }
         }
     }
 
@@ -78,10 +85,10 @@ fun VisibleAccountsSheet(
         else -> amount
     }
 
-    val activeCount = cuentas.count { it.cuenta.habilitada && selectionMap[it.cuenta.id] == true }
+    val activeCount = cuentas.count { it.isHabilitadaPara(duenoId) && selectionMap[it.cuenta.id] == true }
     val calculatedTotal = cuentas.sumOf { c ->
-        if (c.cuenta.habilitada && selectionMap[c.cuenta.id] == true) {
-            toBase(c.saldoFisico, c.cuenta.moneda)
+        if (c.isHabilitadaPara(duenoId) && selectionMap[c.cuenta.id] == true) {
+            toBase(c.saldoPara(duenoId), c.cuenta.moneda)
         } else 0.0
     }
 
@@ -126,15 +133,15 @@ fun VisibleAccountsSheet(
                     )
                 }
                 Spacer(modifier = Modifier.width(10.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f, fill = false)) {
                     Text(
-                        text = "Cuentas Sumadas",
+                        text = if (duenoNombre != null) "Cuentas Sumadas • $duenoNombre" else "Cuentas Sumadas",
                         color = TextPrimary,
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Selecciona qué cuentas se suman en el saldo principal.",
+                        text = "Solo afecta el total global; tus apartados mantienen su monto.",
                         color = TextSecondary,
                         fontSize = 11.sp
                     )
@@ -155,8 +162,10 @@ fun VisibleAccountsSheet(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             items(cuentas, key = { it.cuenta.id }) { c ->
-                val isEnabled = c.cuenta.habilitada
+                val isEnabled = c.isHabilitadaPara(duenoId)
                 val isChecked = isEnabled && (selectionMap[c.cuenta.id] ?: false)
+                val isShared = c.desglosePorDueno.size > 1
+                val displayAmount = c.saldoPara(duenoId)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -165,7 +174,8 @@ fun VisibleAccountsSheet(
                         .clickable(enabled = isEnabled) {
                             selectionMap[c.cuenta.id] = !isChecked
                         }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                        .testTag("visible_account_row_${c.cuenta.id}"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -212,8 +222,13 @@ fun VisibleAccountsSheet(
                                 }
                             }
                             val typeLabel = if (c.cuenta.tipo == "BANCO") "Operativa" else c.cuenta.tipo.lowercase().replaceFirstChar { it.uppercase() }
+                            val statusText = when {
+                                !isEnabled -> "$typeLabel • Desactivada"
+                                isShared && duenoId != null -> "Tu parte • Total: ${maskedCurrency(c.saldoFisico, c.cuenta.moneda)}"
+                                else -> typeLabel
+                            }
                             Text(
-                                text = if (isEnabled) typeLabel else "$typeLabel • Desactivada",
+                                text = statusText,
                                 color = TextMuted,
                                 fontSize = 11.sp
                             )
@@ -222,14 +237,14 @@ fun VisibleAccountsSheet(
 
                     Column(horizontalAlignment = Alignment.End) {
                         TabularMoneyText(
-                            amount = c.saldoFisico,
+                            amount = displayAmount,
                             currency = c.cuenta.moneda,
                             color = if (isEnabled) TextPrimary else TextMuted,
                             fontSize = 14
                         )
                         if (c.cuenta.moneda != baseCurrency) {
                             Text(
-                                text = "≈ ${maskedCurrency(toBase(c.saldoFisico, c.cuenta.moneda), baseCurrency)}",
+                                text = "≈ ${maskedCurrency(toBase(displayAmount, c.cuenta.moneda), baseCurrency)}",
                                 color = TextMuted,
                                 fontSize = 10.sp
                             )
@@ -330,7 +345,8 @@ fun VisibleAccountsSheet(
                 onClick = { onApply(selectionMap.toMap()) },
                 modifier = Modifier
                     .weight(1.5f)
-                    .height(48.dp),
+                    .height(48.dp)
+                    .testTag("visible_accounts_apply_btn"),
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = PrimaryLime,

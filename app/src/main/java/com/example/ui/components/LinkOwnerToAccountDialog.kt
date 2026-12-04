@@ -52,6 +52,7 @@ import com.example.data.model.CuentaResumen
 import com.example.data.model.DuenoResumen
 import com.example.data.model.PresupuestoResumen
 import com.example.data.model.Saldo4D
+import com.example.data.model.isHabilitadaPara
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
 import com.example.ui.theme.DebtAlertRed
@@ -95,8 +96,8 @@ fun LinkOwnerToAccountDialog(
                 (acc.desglosePorDueno[selectedOwnerId] ?: 0.0) > 0.01
         }
     }
-    val enabledSourceAccountsForOwner = remember(sourceAccountsForOwner) {
-        sourceAccountsForOwner.filter { it.cuenta.habilitada }
+    val enabledSourceAccountsForOwner = remember(sourceAccountsForOwner, selectedOwnerId) {
+        sourceAccountsForOwner.filter { it.isHabilitadaPara(selectedOwnerId) }
     }
 
     // 0 = Aporte / Ingreso directo, 1 = Traspaso desde otra cuenta
@@ -364,7 +365,7 @@ fun LinkOwnerToAccountDialog(
                         ) {
                             sourceAccountsForOwner.forEach { acc ->
                                 val bal = acc.desglosePorDueno[selectedOwnerId] ?: 0.0
-                                val isEnabled = acc.cuenta.habilitada
+                                val isEnabled = acc.isHabilitadaPara(selectedOwnerId)
                                 DropdownMenuItem(
                                     text = {
                                         Text(

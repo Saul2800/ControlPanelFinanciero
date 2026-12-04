@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CuentaResumen
 import com.example.data.model.DuenoResumen
 import com.example.data.model.PresupuestoResumen
+import com.example.data.model.isHabilitadaPara
 import com.example.data.repository.DeleteResolutionMode
 import com.example.ui.theme.CardCerulean
 import com.example.ui.theme.ContainerHigh
@@ -158,8 +159,17 @@ fun DeleteResolutionDialog(
             if (target.pendingCount > 0) parts.add("${target.pendingCount} pendiente(s)")
             impactSummary = parts.joinToString(" • ")
 
+            val targetOwners = target.cuenta.desglosePorDueno.keys
+                .ifEmpty { setOfNotNull(target.cuenta.cuenta.duenoPrincipalId) }
             candidates = availableAccounts
-                .filter { it.cuenta.id != target.cuenta.cuenta.id && it.cuenta.habilitada }
+                .filter { cand ->
+                    cand.cuenta.id != target.cuenta.cuenta.id &&
+                        if (targetOwners.isEmpty()) {
+                            cand.cuenta.habilitada
+                        } else {
+                            targetOwners.all { ownerId -> cand.isHabilitadaPara(ownerId) }
+                        }
+                }
                 .map {
                     TransferCandidate(
                         id = it.cuenta.id,

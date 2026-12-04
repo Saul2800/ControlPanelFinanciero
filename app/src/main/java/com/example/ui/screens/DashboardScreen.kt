@@ -236,7 +236,12 @@ fun DashboardScreen(
                                     viewModel.openSheet(ActiveSheet.PENDIENTES_LISTA)
                                 }
                                 else -> {
-                                    viewModel.openSheet(ActiveSheet.VISIBLE_ACCOUNTS)
+                                    val ownerId = uiState.selectedDuenoFilterId ?: heroDuenos.firstOrNull()?.dueno?.id
+                                    if (ownerId != null) {
+                                        viewModel.openSheet(ActiveSheet.VISIBLE_ACCOUNTS, duenoId = ownerId)
+                                    } else {
+                                        viewModel.openSheet(ActiveSheet.NUEVO_DUENO)
+                                    }
                                 }
                             }
                         }
@@ -315,12 +320,17 @@ fun DashboardScreen(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .background(InnerDarkContainer)
-                                                .clickable { viewModel.openSheet(ActiveSheet.VISIBLE_ACCOUNTS) }
+                                                .clickable {
+                                                    viewModel.openSheet(
+                                                        ActiveSheet.VISIBLE_ACCOUNTS,
+                                                        duenoId = dueno.dueno.id
+                                                    )
+                                                }
                                                 .padding(horizontal = 8.dp, vertical = 3.dp)
                                                 .testTag("dashboard_visible_accounts_pill_$idx")
                                         ) {
                                             Text(
-                                                "${uiState.cuentasActivasSumadasCount}/${uiState.cuentasTotalCount} cuentas",
+                                                "${dueno.cuentasActivasSumadasCount}/${dueno.cuentasCount} cuentas",
                                                 color = SecondarySky,
                                                 fontSize = 10.sp,
                                                 fontWeight = FontWeight.Bold

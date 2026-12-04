@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,8 +75,8 @@ fun EditOwnerDialog(
     onDismiss: () -> Unit,
     onSubmit: (nombre: String, esFondoAhorro: Boolean, colorHex: String) -> Unit
 ) {
-    var nombre by remember(dueno.id) { mutableStateOf(dueno.nombre) }
-    var esFondoAhorro by remember(dueno.id) { mutableStateOf(dueno.esFondoAhorro) }
+    var nombre by rememberSaveable(dueno.id) { mutableStateOf(dueno.nombre) }
+    var esFondoAhorro by rememberSaveable(dueno.id) { mutableStateOf(dueno.esFondoAhorro) }
 
     Column(
         modifier = Modifier
@@ -82,6 +84,8 @@ fun EditOwnerDialog(
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             .background(BaseSurfaceDark)
             .navigationBarsPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp)
             .testTag("edit_owner_dialog")
     ) {
@@ -204,10 +208,10 @@ fun EditAccountDialog(
     onDismiss: () -> Unit,
     onSubmit: (nombre: String, tipo: String, moneda: String, duenoPrincipalId: Long) -> Unit
 ) {
-    var nombre by remember(cuenta.cuenta.id) { mutableStateOf(cuenta.cuenta.nombre) }
-    var tipo by remember(cuenta.cuenta.id) { mutableStateOf(cuenta.cuenta.tipo) }
-    var moneda by remember(cuenta.cuenta.id) { mutableStateOf(cuenta.cuenta.moneda) }
-    var selectedDuenoId by remember(cuenta.cuenta.id) {
+    var nombre by rememberSaveable(cuenta.cuenta.id) { mutableStateOf(cuenta.cuenta.nombre) }
+    var tipo by rememberSaveable(cuenta.cuenta.id) { mutableStateOf(cuenta.cuenta.tipo) }
+    var moneda by rememberSaveable(cuenta.cuenta.id) { mutableStateOf(cuenta.cuenta.moneda) }
+    var selectedDuenoId by rememberSaveable(cuenta.cuenta.id) {
         mutableStateOf(cuenta.cuenta.duenoPrincipalId ?: duenos.firstOrNull()?.dueno?.id ?: 0L)
     }
     var showDuenoMenu by remember { mutableStateOf(false) }
@@ -218,6 +222,7 @@ fun EditAccountDialog(
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             .background(BaseSurfaceDark)
             .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp)
             .testTag("edit_account_dialog")
@@ -374,8 +379,8 @@ fun EditBudgetDialog(
     onSubmit: (nombre: String, icono: String) -> Unit
 ) {
     val dismissKeyboard = rememberDismissKeyboard()
-    var nombre by remember(presupuesto.destino.id) { mutableStateOf(presupuesto.destino.nombre) }
-    var selectedIcon by remember(presupuesto.destino.id) { mutableStateOf(presupuesto.destino.icono) }
+    var nombre by rememberSaveable(presupuesto.destino.id) { mutableStateOf(presupuesto.destino.nombre) }
+    var selectedIcon by rememberSaveable(presupuesto.destino.id) { mutableStateOf(presupuesto.destino.icono) }
 
     Column(
         modifier = Modifier
@@ -383,6 +388,7 @@ fun EditBudgetDialog(
             .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
             .background(BaseSurfaceDark)
             .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(rememberScrollState())
             .padding(20.dp)
             .testTag("edit_budget_dialog")
